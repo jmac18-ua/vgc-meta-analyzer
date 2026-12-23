@@ -4,7 +4,7 @@
 //   stdout <- resultado | {failure}
 // `step` numera las decisiones del rival (p2). Cada una se muestra con lo que la IA sabía entonces: sus peticiones, su
 // equipo y lo visible del jugador. `exportGame` genera el registro `vgc-teach/1` que consume vgc_ai/data/teach.py.
-const {Game, foeView} = require('./practice.cjs');
+const {Game, foeView, act} = require('./practice.cjs');
 
 class UserError extends Error {}
 
@@ -21,7 +21,7 @@ function apply(game, side, cmd) {
 
 const wording = label => label.replace('→ Rival ', '→ tu ').replace('→ Aliado ', '→ su aliado ');
 /** Opciones legales de la IA. En la vista previa no hay lista: se eligen cuatro miembros en orden. */
-const choicesOf = game => game.choices(game.battle.p2).map(list => list.map(o => ({cmd: o.cmd, label: wording(o.label)})));
+const choicesOf = game => game.choices(game.battle.p2).map(list => list.map(o => ({...o, label: wording(o.label)})));
 
 function read(game, cmd, options) {
   if (cmd.startsWith('team ')) {
@@ -55,7 +55,7 @@ function timeline(input) {
       from = game.log.length;
       const options = choicesOf(game);
       const {index, labels} = read(game, cmd, options);
-      current = {step: steps.length, ...view(game), options: options.map(l => l.map(o => o.label)), chosen: labels, chosenIndex: index, log: []};
+      current = {step: steps.length, ...view(game), options: options.map(l => l.map(o => o.label)), acts: options.map(l => l.map(act)), chosen: labels, chosenIndex: index, log: []};
       steps.push(current);
     }
     apply(game, side, cmd);

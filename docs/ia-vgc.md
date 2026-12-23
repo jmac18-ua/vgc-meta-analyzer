@@ -110,11 +110,11 @@ Se disputaron 800 partidas en cinco enfrentamientos. Cada cruce incluyó 20 pare
 | Heurístico | 41/160 | 25,6 % | 17,5–34,4 % |
 | MCTS, 200 iteraciones | 27/160 | 16,9 % | 9,4–25,0 % |
 
-Con el mismo protocolo, la primera red ganó 11/160 contra el heurístico. La mejora emparejada fue de 18,75 puntos porcentuales. El 6/40 original corresponde a otra evaluación. Para tomar decisiones se usa la comparación emparejada. El heurístico se mantiene como rival predeterminado.
+Con el mismo protocolo, la primera red ganó 11/160 contra el heurístico. La mejora emparejada fue de 18,75 puntos porcentuales. El 6/40 original corresponde a otra evaluación. Para tomar decisiones se usa la comparación emparejada. El heurístico se mantiene como referencia más fuerte. Desde el 23/12, la pantalla «Jugar» propone la red para poder enseñarle.
 
 ### Enseñar con partidas propias
 
-1. Jugar desde **Enseñar a la IA** y marcar los turnos dudosos. Durante la partida no se revela nada de la IA.
+1. Jugar desde **Jugar** contra la red neuronal y marcar los turnos dudosos. Durante la partida no se revela nada de la IA.
 2. Al terminar, elegir la jugada correcta. El simulador rechaza las combinaciones ilegales.
 3. Exportar con `npm run teach:export`. Se crea un JSONL por reglamento con red en `data/teaching/`, excluido de Git.
 4. Entrenar con `--teach`. Para continuar una red existente hay que usar su misma exportación y su mismo reparto:
@@ -170,6 +170,16 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 - **Aprendizaje transferible** — Describir en qué otros problemas se aplicaría y bajo qué condiciones.
 
 ## Registro de cambios
+
+### 23/12/2026 · Tarea 33 · Combate y corrección con acciones estructuradas
+
+- **Cambio y fundamento** — La interfaz elegía acciones en listas de texto. El simulador envía ahora, junto a cada opción, su movimiento, objetivo, mecánica, tipo y eficacia (`acts`) y el estado visible del campo (`field`). El índice elegido sigue siendo el único dato que se valida. No cambian las redes, las puntuaciones de la IA por reglas, los pesos de las lecciones ni el formato de exportación.
+- **Información oculta** — La eficacia usa solo tipos visibles. Ante Ilusión se aplican los del Pokémon que se ve. El tipo propio incorpora clima, habilidad y mecánica elegida. Se calcula sobre una copia del generador aleatorio para que las partidas sigan siendo reproducibles.
+- **Interfaz** — «Jugar» propone la red cuando el reglamento la admite. Al terminar, el servidor devuelve los turnos marcados. Ninguna acción aparece elegida de antemano, así que el jugador ya no confirma por descuido la primera opción. Esto importa porque sus jugadas pueden servir de ejemplo.
+- **Verificación** — Pruebas de Node de práctica, enseñanza, revisión, equipos, copiloto y reglamentos, con casos nuevos para Ilusión, clima, habilidades y conservación de la semilla. Una partida completa de M-C contra la red y una corrección desde el panel. La revisión visual descubrió que Weather Ball aparecía como Normal bajo el sol.
+- **Límites** — La eficacia no considera habilidades, objetos ni efectos defensivos del rival. No es una estimación de daño. La prueba de navegador está adaptada, pero no ejecutada.
+- **Decisión** — Adoptar.
+- **Aprendizaje transferible** — Una ayuda visual también es una salida del sistema. Debe calcularse con las mismas reglas que la simulación, sin revelar datos ocultos ni alterar su azar.
 
 ### 23/12/2026 · Tarea 34 · Enseñar a la IA con partidas propias
 

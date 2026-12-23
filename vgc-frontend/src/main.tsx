@@ -5,6 +5,7 @@ import App from './App.tsx'
 import Showdown from './Showdown.tsx'
 import './showdown.css'
 import './assistant/editor.css'
+import './assistant/game.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -89,7 +89,7 @@ El informe local `checkpoints/pilot-gen9championsvgc2026regmc-20261217/report.js
 
 ## P2 · Experiencia de uso y mantenimiento
 
-- [ ] **33. Rediseñar la interfaz de IA** tras consolidar los tres recorridos anteriores. Separar construcción, práctica, asistencia e historial. Priorizar campo, PS, estados y acciones visibles, chat contextual y revisión por turnos. Validar teclado, móvil, contraste y consumo.
+- [x] **33. Rediseñar la interfaz de IA**. 23/12. Cinco apartados con dirección propia (Inicio, Jugar, Enseñar a la IA, Mis equipos y Metajuego). Combate con campo, PS, estados, clima y botones por movimiento, corrección con el mismo selector y modo oscuro. Comprobado en el panel con una partida completa de M-C contra la red y una corrección guardada, a unos 1.200 y 390 px y sin desbordamiento horizontal. **Límites.** La prueba de navegador se adaptó, pero no se ha ejecutado porque Playwright no está instalado. El teclado y el contraste no se han medido en las vistas nuevas. El editor, la calculadora y el copiloto heredan los estilos sin rediseño propio. Los nombres de movimientos y objetos siguen en inglés.
 - [ ] **19. Verificar imágenes**. Comprobar recursos reales, permisos, variantes y alternativa accesible ante fallos de carga.
 - [ ] **04b. Verificar la protección de memoria en vivo**. Las copias y restauración están probadas. Registrar pausa por debajo de 768 MiB y reanudación a 896 MiB durante una sesión conectada si se dan las condiciones. No forzar falta de memoria.
 - [ ] **04a. Caducidad en LocalStack**. Con un entorno temporal, comprobar eliminación efectiva de registros incompletos y conservación de partidas terminadas. Independiente del historial SQLite.

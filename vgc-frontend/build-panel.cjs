@@ -24,7 +24,9 @@ const assistantViews=fs.readdirSync(path.join(__dirname,'src','assistant'))
 for (const name of ['Assistant','Analysis','Showdown','PokemonSprite',...assistantViews]) {
   const view = ts.transpileModule(read('src/'+name+'.tsx'),{
     compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}
-  }).outputText;
+  }).outputText
+    // Rutas relativas a src para que las vistas de assistant/ puedan importarse entre sí.
+    .replace(/require\("(\.[^"]+)"\)/g,(_,id)=>'require('+JSON.stringify('./'+path.posix.join(path.posix.dirname(name),id))+')');
   sources.push(JSON.stringify('./'+name)+':function(exports,require){'+view+'}');
 }
 fs.writeFileSync(path.join(out,'panel.js'),`(()=>{
@@ -38,7 +40,7 @@ fs.writeFileSync(path.join(out,'panel.js'),`(()=>{
   require('react-dom/client').createRoot(document.getElementById('root'))
     .render(require('react').createElement(require('./Showdown').default));
 })();`);
-fs.writeFileSync(path.join(out,'panel.css'),read('src/showdown.css')+'\n'+read('src/assistant/editor.css'));
+fs.writeFileSync(path.join(out,'panel.css'),read('src/showdown.css')+'\n'+read('src/assistant/editor.css')+'\n'+read('src/assistant/game.css'));
 fs.writeFileSync(path.join(out,'index.html'),read('index.html')
   .replace('</head>','<link rel="stylesheet" href="/panel.css"></head>')
   .replace('/src/main.tsx','/panel.js'));

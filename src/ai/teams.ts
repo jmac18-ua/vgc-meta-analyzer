@@ -83,7 +83,8 @@ export class TeamStore {
   list() {
     return this.read().teams.map(({ versions, ...team }) => {
       const last = versions[versions.length - 1];
-      return { ...team, versions: versions.length, latest: last && { version: last.version, saved: last.saved, valid: last.valid } };
+      return { ...team, versions: versions.length, latest: last && { version: last.version, saved: last.saved, valid: last.valid,
+        species: last.packed.split(']').map(p => { const [name, form] = p.split('|'); return form || name; }) } };
     }).sort((a, b) => b.updated.localeCompare(a.updated));
   }
   get(id: string) {

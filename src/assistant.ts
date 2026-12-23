@@ -283,8 +283,9 @@ export function assistant(app:Express) {
       if(!visible.failure) seen=visible;
       const current=token;
       if(visible.ended) {
+        const flagged=[...marks];                 // cerrar la práctica las archiva y las borra
         const review=close('La partida terminó.');
-        return res.json({...visible,session:current,rematch:true,...(review ? {review} : {})});
+        return res.json({...visible,session:current,rematch:true,marks:flagged,...(review ? {review} : {})});
       }
       if(visible.failure) {close();return res.json({...visible,session:current});}
       res.json({...visible,session:current,marks:[...marks]});

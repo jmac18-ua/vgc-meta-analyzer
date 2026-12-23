@@ -122,7 +122,7 @@ test('API: marcar, archivar, corregir y exportar', {skip}, async t => {
   assert.equal((await call('/practice/mark', {session: 'otra', turn: 0, on: true})).status, 410);
   assert.equal((await call('/teach')).body.length, 0, 'la partida en curso no se puede consultar');
   s = (await call('/practice', {session, selection: s.options.map(() => 0), step: s.step})).body;
-  assert.deepEqual(s.ended ? [0] : s.marks, [0]);
+  assert.deepEqual(s.marks, [0]);
   const id = s.ended ? s.review : (await call('/practice', {session, stop: true})).body.review;
   const [item] = (await call('/teach')).body;
   assert.equal(item.id, id);

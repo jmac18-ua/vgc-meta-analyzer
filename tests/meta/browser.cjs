@@ -24,15 +24,15 @@ async function contrast(page){
 }
 async function assistant(page){
   const click=name=>page.getByRole('button',{name,exact:typeof name==='string'}).click();
-  const enter=()=>click('Asistente de IA');
-  await enter();
-  await click(/Calculadora de daño/);
+  const nav=name=>page.getByRole('navigation',{name:'Principal'}).getByRole('button',{name}).click();
+  await nav('Mis equipos');
+  await click(/Calcular daño/);
   await page.getByLabel('Set del atacante',{exact:true}).fill('Flutter Mane\nAbility: Protosynthesis\nLevel: 50\n- Moonblast');
   await page.getByLabel('Set del defensor').fill('Incineroar\nAbility: Intimidate\nLevel: 50\n- Fake Out');
   await click('Calcular');
   await page.getByText(/Flutter Mane → Incineroar/).waitFor();
   await click('← Volver');
-  await click(/Construir conversando/);
+  await click(/Crear equipo hablando/);
   await page.getByLabel('Petición').fill('Quiero un equipo de espacio raro');
   await click('Enviar');
   await page.getByRole('button',{name:'Aceptar'}).nth(1).waitFor();
@@ -42,74 +42,72 @@ async function assistant(page){
   await click('Guardar equipo');
   await page.getByText('Versión 1 guardada.').waitFor();
   await page.reload();
-  await enter();
-  await click(/Mis equipos guardados/);
+  await nav('Mis equipos');
   await page.getByText('Prueba integrada',{exact:true}).waitFor();
   for(const ma of [false,true]){
     for(let i=0;i<15 && require('node:os').freemem()<900*1048576;i++)
       await require('node:timers/promises').setTimeout(1000);
     if(require('node:os').freemem()<900*1048576) throw Error('Menos de 900 MiB libres para practicar');
     if(ma){
-      await page.reload();
-      await enter();
+      await nav('Mis equipos');
       const select=page.locator('.sd-work').getByRole('combobox',{name:'Reglamento'});
       await select.selectOption('gen9championsvgc2026regma');
-      await page.getByText('Crear equipo · Champions Reg. M-A').waitFor();
+      await page.getByRole('option',{name:'Champions Reg. M-A',selected:true}).first().waitFor();
       const request=page.waitForRequest(r=>r.url().includes('/api/reference?'));
       await page.locator('.sd-grid article button').first().click();
       assert.equal(new URL((await request).url()).searchParams.get('format'),'gen9championsvgc2026regma');
       await click('Cerrar');
-      await click('Practicar con este equipo');
-    }else await click('Practicar');
-    const preview=page.getByText('Elige cuatro Pokémon');
+      await click('Jugar con este equipo');
+    }else await click('Jugar con este');
+    const preview=page.getByRole('heading',{name:'Elige a tus cuatro'});
     await preview.waitFor();
-    if(ma) await page.getByText(/Rival .*M-A/).waitFor();
-    const team=page.locator('.sd-work .sd-grid button');
+    if(ma) await page.locator('.vgc-badge',{hasText:'M-A'}).waitFor();
+    const team=page.locator('.vgc-cards button');
     const mine=await team.allTextContents();
-    await page.reload();
-    await enter();
+    await page.reload();                       // la dirección conserva el apartado #jugar
     await preview.waitFor();
     assert.deepEqual(await team.allTextContents(),mine);
     for(let i=0;i<4;i++) await team.nth(i).click();
     await click('Empezar combate');
     const turn=page.getByRole('heading',{name:'Turno 1'});
     await turn.waitFor();
-    const log=await page.locator('.sd-work ol').innerText();
+    const log=await page.locator('.vgc-log').innerText();
     await page.reload();
-    await enter();
     await turn.waitFor();
-    assert.equal(await page.locator('.sd-work ol').innerText(),log);
+    assert.equal(await page.locator('.vgc-log').innerText(),log);
     if(!ma){
-      // Replacements can require a second decision within turn 1.
-      const options=page.locator('.sd-work .sd-grid select');
-      const counts=await options.evaluateAll(nodes=>nodes.map(el=>el.options.length));
+      // Elige la primera acción de cada Pokémon. Si el simulador la rechaza, prueba la siguiente.
+      const slots=page.locator('.vgc-slots button');
       let advanced=false;
-      for(let i=0;i<counts[0] && !advanced;i++){
-        await options.first().selectOption({index:i});
-        for(let j=0;j<(counts[1]||1);j++){
-          if(counts[1]) await options.nth(1).selectOption({index:j});
-          const response=page.waitForResponse(r=>r.url().endsWith('/api/practice'));
-          await click('Confirmar acciones');
-          const state=await (await response).json();
-          if(!state.error){assert.ok(state.step>1);advanced=true;break;}
+      for(let pick=0;pick<4 && !advanced;pick++){
+        for(let i=0;i<await slots.count();i++){
+          await slots.nth(i).click();
+          const usable=page.locator('.vgc-moves button:enabled, .vgc-switches button:enabled');
+          const total=await usable.count();
+          if(total) await usable.nth(pick%total).click();
         }
+        const response=page.waitForResponse(r=>r.url().endsWith('/api/practice'));
+        await click('Confirmar turno');
+        const state=await (await response).json();
+        if(!state.error){assert.ok(state.step>1);advanced=true;}
       }
       assert.ok(advanced);
     }
-    await click('Abandonar práctica');
+    await click('Abandonar');
     if(!ma){
-      await click('Revisar la partida');
+      await click('Revisar mis jugadas');
       await page.getByText('Turno 1 · lo que veías').waitFor();
       await click('Simular este turno');
       await page.getByRole('button',{name:'Reiniciar línea'}).waitFor();
       await click('← Prácticas guardadas');
       await click('← Volver');
+      await nav('Jugar');
     }
-    await click('Revancha con el mismo equipo');
+    await click('Revancha');
     await preview.waitFor();
     assert.deepEqual(await team.allTextContents(),mine);
-    await click('Abandonar práctica');
-    await page.getByText('Revancha con el mismo equipo').waitFor();
+    await click('Abandonar');
+    await page.getByRole('button',{name:'Revancha'}).waitFor();
     console.log(ma?'M-A':'Reg. G','recuperación y revancha OK');
   }
 }
@@ -149,6 +147,9 @@ async function check(){
           'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
       });
       await page.goto(url);
+      await page.getByRole('heading',{name:'¿Echamos una partida?'}).waitFor();
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.locator('nav button').last().click();
       const theme=page.locator('.sd-theme');
       await theme.press('Enter');
       await page.reload();
@@ -217,8 +218,8 @@ async function check(){
       await elo.fill('1600');
       await elo.press('Enter');
       await page.getByText('No hay partidas con estos filtros.').waitFor();
-      await page.locator('nav button').last().click();
       await page.locator('nav button').first().press('Enter');
+      await page.locator('nav button').last().click();
       assert.equal(await elo.inputValue(),'1600');
       console.log(width,'px OK');
       if(width===1280) await assistant(page);

@@ -65,7 +65,8 @@ test('el cliente solo recibe información visible para el jugador', {skip}, () =
   const secrets = set => [set.item, set.ability, ...set.moves].filter(Boolean).map(x => Dex.items.get(x).exists ? Dex.items.get(x).name : Dex.abilities.get(x).exists ? Dex.abilities.get(x).name : Dex.moves.get(x).name);
   const own = new Set(Teams.unpack(mine).flatMap(secrets)); // lo propio también aparece en las opciones
   const check = state => {
-    const text = JSON.stringify(state);
+    // Los tipos son nombres públicos («Psychic» también es un movimiento).
+    const text = JSON.stringify(state, (key, value) => ['type', 'tera'].includes(key) ? undefined : value);
     const used = state.log.join('\n');
     for (const set of hidden) {
       for (const secret of secrets(set)) {
@@ -168,6 +169,55 @@ test('recuperar tras recargar, reintentar sin duplicar, sustituir y revancha', {
   assert.deepEqual(third.body.foes, foes);
   assert.equal((await call({session: third.body.session, stop: true})).body.ended, true);
   assert.equal((await call({session: 'desconocida', rematch: true})).status, 410);
+});
+
+test('la eficacia y el campo no delatan a un rival con Ilusión', {skip}, () => {
+  const {Game} = require('../../sim/practice.cjs');
+  const {Dex, Teams} = sim();
+  const zoroark = 'Zoroark-Hisui||focussash|illusion|shadowball,hypervoice,protect,nastyplot|Timid|4,,,252,,252||||50|,,,,,Normal';
+  const game = new Game({teams: [pool()[0][1], zoroark + ']' + Teams.pack(Teams.unpack(pool()[3][1]).slice(1))], format: REGG, seed: [1, 2, 3, 4], validate: false});
+  assert.ok(game.apply('p1', 'team 1234') && game.apply('p2', 'team 1234'));
+  const lead = game.battle.p2.active[0], shown = lead.illusion;
+  assert.ok(shown);
+  const s = game.state();
+  assert.equal(s.field.foes[0].species, shown.species.name);
+  assert.ok(!JSON.stringify([s.field, s.acts]).includes('Zoroark'));
+  const attacks = s.acts.flat().filter(a => a.target === 1 && !a.status);
+  assert.ok(attacks.length);
+  for (const a of attacks) {
+    const types = shown.species.types;
+    assert.equal(a.eff, Dex.getImmunity(a.type, types) ? 2 ** Dex.getEffectiveness(a.type, types) : 0);
+  }
+  assert.equal(s.acts.length, s.options.length);
+  s.acts.forEach((list, i) => assert.equal(list.length, s.options[i].length));
+});
+
+test('el tipo mostrado cuenta el clima, la habilidad y la mecánica, sin gastar azar', {skip}, () => {
+  const {moveType, typeEffect} = require('../../sim/practice.cjs');
+  const {Battle} = require(path.join(root, 'sim/node_modules/pokemon-showdown/dist/sim/battle'));
+  const battle = new Battle({formatid: REGG, seed: [1, 2, 3, 4]});
+  battle.setPlayer('p1', {team: pool()[0][1]});
+  battle.setPlayer('p2', {team: pool()[2][1]});
+  battle.choose('p1', 'team 1234');
+  battle.choose('p2', 'team 1234');
+  const p = battle.p1.active[0], seed = String(battle.prng.getSeed()), log = battle.log.length;
+  battle.field.weather = '';
+  assert.equal(moveType(battle, p, 'weatherball', ''), 'Normal');
+  battle.field.weather = 'sunnyday';
+  assert.equal(moveType(battle, p, 'weatherball', ''), 'Fire');
+  assert.equal(moveType(battle, p, 'terablast', ''), 'Normal');
+  assert.equal(moveType(battle, p, 'terablast', 'tera', 'Water'), 'Water');
+  assert.equal(moveType(battle, p, 'hypervoice', 'mega', 'Salamence-Mega'), 'Flying');
+  p.ability = 'pixilate';
+  assert.equal(moveType(battle, p, 'hypervoice', ''), 'Fairy');
+  const move = id => battle.dex.moves.get(id);
+  assert.equal(typeEffect(battle, p, move('freezedry'), 'Ice', ['Water']), 2);
+  assert.equal(typeEffect(battle, p, move('freezedry'), 'Ice', ['Water', 'Ground']), 4);
+  assert.equal(typeEffect(battle, p, move('hypervoice'), 'Normal', ['Ghost']), 0);
+  p.ability = 'mindseye';
+  assert.equal(typeEffect(battle, p, move('hypervoice'), 'Normal', ['Ghost']), 1);
+  assert.equal(String(battle.prng.getSeed()), seed);
+  assert.equal(battle.log.length, log);
 });
 
 test('caducidad y cierre del simulador', {skip: httpSkip}, async t => {

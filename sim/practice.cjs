@@ -13,6 +13,44 @@ function foeView(p) {
   return shown.name+' · '+percent+'% '+(status && status!=='fnt' ? status : '')+(p.terastallized ? ' · Tera '+p.terastallized : '');
 }
 
+/** Opción para la interfaz: movimiento, objetivo y eficacia por tipos visibles, sin comandos ni puntuaciones. */
+const act = ({kind, name, type, status, target, to, mod, tera, eff}) => ({kind, name, type, status, target, to, mod, tera, eff});
+
+const WEATHER = {raindance: 'Lluvia', primordialsea: 'Lluvia intensa', sunnyday: 'Sol', desolateland: 'Sol intenso', sandstorm: 'Tormenta de arena',
+  snowscape: 'Nieve', snow: 'Nieve', hail: 'Granizo', deltastream: 'Turbulencias', electricterrain: 'Campo eléctrico', grassyterrain: 'Campo de hierba',
+  mistyterrain: 'Campo de niebla', psychicterrain: 'Campo psíquico', trickroom: 'Espacio raro', gravity: 'Gravedad'};
+
+/** Mecánicas propias que cambian el tipo de un ataque al megaevolucionar. */
+const MEGA_NORMAL = {aerilate: 'Flying', pixilate: 'Fairy', refrigerate: 'Ice', galvanize: 'Electric', dragonize: 'Dragon'};
+const MEGA_WEATHER = {drought: 'Fire', drizzle: 'Water', sandstream: 'Rock', snowwarning: 'Ice'};
+
+/** Tipo con el que saldría el ataque: clima, habilidad propia y mecánica elegida. No toca el azar de la partida. */
+function moveType(battle, p, id, mod, mechanic) {
+  const move = battle.dex.getActiveMove(id), prng = battle.prng;
+  if (mod === 'tera' && move.id === 'terablast') return mechanic;
+  if (mod === 'mega') {
+    const ability = battle.dex.abilities.get(battle.dex.species.get(mechanic).abilities[0]).id;
+    if (move.id === 'weatherball' && MEGA_WEATHER[ability]) return MEGA_WEATHER[ability];
+    if (move.type === 'Normal' && move.id !== 'weatherball' && MEGA_NORMAL[ability]) return MEGA_NORMAL[ability];
+  }
+  battle.prng = prng.clone(); // ordenar efectos con la misma velocidad consume azar
+  try {
+    battle.singleEvent('ModifyType', move, null, p, null, move, move);
+    battle.runEvent('ModifyType', p, null, move, move);
+  } finally { battle.prng = prng; }
+  return move.type;
+}
+
+/** Eficacia de un ataque contra unos tipos visibles, con las excepciones del propio ataque o de su usuario. */
+function typeEffect(battle, p, move, type, types, tera) {
+  if (type === 'Stellar') return tera ? 2 : 1;
+  const pierce = ['scrappy', 'mindseye'].includes(p.ability) && ['Normal', 'Fighting'].includes(type);
+  const against = pierce ? types.filter(t => t !== 'Ghost') : types;
+  if (!battle.dex.getImmunity(type, against)) return 0;
+  const extra = move.id === 'freezedry' && against.includes('Water') ? 2 : 0; // de resistido a muy eficaz
+  return 2 ** (battle.dex.getEffectiveness(type, against) + extra);
+}
+
 /**
  * Partida de práctica. Registra la semilla y los comandos aplicados por cada lado (`events`), de modo que
  * `Game.replay` reproduce exactamente cualquier punto (revisión posterior, 12).
@@ -112,8 +150,8 @@ class Game {
     const req = side.activeRequest;
     if (!req || req.teamPreview || req.wait) return [];
     const bench = side.pokemon.flatMap((p,i)=> i>=2 && !p.fainted
-      ? [{cmd:'switch '+(i+1),label:'Cambiar a '+p.name,score:0}] : []);
-    const pass = {cmd:'pass',label:'Pasar',score:0};
+      ? [{cmd:'switch '+(i+1),label:'Cambiar a '+p.name,score:0,kind:'switch',name:p.name}] : []);
+    const pass = {cmd:'pass',label:'Pasar',score:0,kind:'pass',name:'Pasar'};
     return [0,1].map(i=>{
       if (req.forceSwitch) {
         if (!req.forceSwitch[i]) return [pass];
@@ -142,9 +180,17 @@ class Game {
             score*=battle.dex.getImmunity(move.type,foe) ? 2**battle.dex.getEffectiveness(move.type,foe) : 0;
           }
           if (t<0 && move.category!=='Status') score=-10;
-          list.push({cmd,label,score:score+this.random()*12});
-          if (a.canTerastallize) list.push({cmd:cmd+' terastallize',label:label+' · Tera '+a.canTerastallize,score:score-1});
-          if (a.canMegaEvo) list.push({cmd:cmd+' mega',label:label+' · Megaevolución',score:score+4});
+          const shown=foe && (foe.illusion || foe);
+          // Eficacia solo con tipos visibles: con Ilusión se usan los del Pokémon que se ve.
+          const types=shown && move.category!=='Status' && (foe.terastallized && foe.terastallized!=='Stellar' ? [foe.terastallized] : shown.getTypes());
+          const info=(mod,mechanic)=>{
+            const type=moveType(battle,p,move.id,mod,mechanic);
+            return {kind:'move',name:mv.move,type,status:move.category==='Status',target:t,to:name,mod,
+              ...(types ? {eff:typeEffect(battle,p,move,type,types,!!foe.terastallized)} : {})};
+          };
+          list.push({cmd,label,score:score+this.random()*12,...info('')});
+          if (a.canTerastallize) list.push({cmd:cmd+' terastallize',label:label+' · Tera '+a.canTerastallize,score:score-1,...info('tera',a.canTerastallize),tera:a.canTerastallize});
+          if (a.canMegaEvo) list.push({cmd:cmd+' mega',label:label+' · Megaevolución',score:score+4,...info('mega',p.canMegaEvo)});
         }
       });
       if (!a.trapped && !a.maybeTrapped) list.push(...bench);
@@ -174,7 +220,26 @@ class Game {
     return {format:this.format,turn:b.turn,step:this.step,preview:b.requestState==='teampreview',ended:b.ended,winner:b.winner,rival:this.rivalInfo(),
       rqid:this.p1rqid,aiTurn:this.aiTurn,copilot:this.copilot ? this.copilot.view(this) : null,
       mine:b.p1.pokemon.map(describe),foes:b.turn ? b.p2.active.map(foeView) : this.preview,
-      options:this.options.map(list=>list.map(x=>x.label)),log:this.log.slice(-12),error,...extra};
+      options:this.options.map(list=>list.map(x=>x.label)),acts:this.options.map(list=>list.map(act)),field:this.field(),log:this.log.slice(-12),error,...extra};
+  }
+
+  /** Campo para dibujar el combate: solo lo que el jugador ve. */
+  field() {
+    const b=this.battle;
+    const status=p=>p.fainted || p.status==='fnt' ? '' : p.status || '';
+    const own=p=>p && {name:p.name,species:p.species.name,hp:Math.ceil(100*p.hp/p.maxhp),status:status(p),tera:p.terastallized || ''};
+    if (b.requestState==='teampreview') return {
+      mine:b.p1.pokemon.map(p=>({...own(p),item:b.dex.items.get(p.item).name || '',ability:b.dex.abilities.get(p.ability).name || '',moves:p.moveSlots.map(m=>m.move)})),
+      foes:this.preview.map(name=>({name,species:name.replace(/-\*$/,''),hp:100,status:'',tera:''})),active:0,conditions:[]};
+    const foe=p=>{
+      if (!p) return null;
+      const shown=p.illusion || p, [hp]=p.getHealth().shared.split(' ');
+      return {name:shown.name,species:shown.species.name,hp:hp==='0' ? 0 : Number.parseInt(hp,10),status:status(p),tera:p.terastallized || ''};
+    };
+    const wind=(side,who)=>side.sideConditions.tailwind ? ['Viento afín '+who] : [];
+    return {mine:b.p1.pokemon.map(own),foes:b.p2.active.map(foe),active:b.p1.active.length,
+      conditions:[b.field.weather,b.field.terrain,...Object.keys(b.field.pseudoWeather)].flatMap(id=>WEATHER[id] || [])
+        .concat(wind(b.p1,'tuyo'),wind(b.p2,'rival'))};
   }
 
   /** Comando del jugador para una selección (índices de la vista previa o de las opciones), o un error. */
@@ -355,4 +420,4 @@ if (require.main===module) {
     });
   });
 }
-module.exports={play,playAsync,foeView,Game,current:()=>game};
+module.exports={play,playAsync,foeView,act,moveType,typeEffect,Game,current:()=>game};

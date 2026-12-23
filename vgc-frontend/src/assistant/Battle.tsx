@@ -1,0 +1,97 @@
+import {useEffect,useState} from 'react'
+import PokemonSprite from '../PokemonSprite'
+import Actions,{describe,type Act} from './Actions'
+import Copilot,{type CopilotInfo} from './Copilot'
+
+// Tablero de la práctica. Solo dibuja lo que envía el simulador, que ya oculta lo que el jugador no ve.
+export type RivalInfo={agent:string,label:string,runtime?:string,decisions?:number,model_p50_ms?:number|null,model_p95_ms?:number|null,
+  rss_mb?:number|null,start_ms?:number,fallback?:number,rejected?:number,errors?:number,lastError?:string}
+type Mon={name:string,species:string,hp:number,status:string,tera:string,item?:string,ability?:string,moves?:string[]}
+export type Game={session:string,turn:number,step:number,preview:boolean,ended:boolean,winner:string,rival?:RivalInfo,
+  mine:string[],foes:string[],options:string[][],acts:Act[][],field:{mine:Mon[],foes:(Mon|null)[],active:number,conditions:string[]},
+  log:string[],error:string,format?:string,stale?:boolean,review?:string,aiTurn?:number|null,marks?:number[],rqid?:number|null,copilot?:CopilotInfo|null}
+const STATUS:Record<string,string>={brn:'Quemado',par:'Paralizado',slp:'Dormido',frz:'Congelado',psn:'Envenenado',tox:'Muy envenenado'}
+const ms=(n?:number|null)=>n==null?'—':n<10?n.toFixed(1).replace('.',',')+' ms':Math.round(n)+' ms'
+
+function Plate({mon,side}:{mon:Mon|null,side:string}){
+  if(!mon) return null
+  return <div className={'vgc-mon '+side+(mon.hp?'':' out')}><div className="vgc-plate"><div><strong>{mon.name}</strong><span>{mon.hp} %</span></div>
+    <div className="vgc-hp"><i className={mon.hp>50?'':mon.hp>20?'mid':'low'} style={{width:mon.hp+'%'}}/></div>
+    {(mon.status||mon.tera) && <small>{[STATUS[mon.status]||mon.status,mon.tera&&'Tera '+mon.tera].filter(Boolean).join(' · ')}</small>}</div>
+    <div className="vgc-stand"><PokemonSprite name={mon.species}/></div></div>
+}
+function Arena({game}:{game:Game}){
+  const {field}=game
+  return <div className="vgc-arena"><svg aria-hidden="true" viewBox="0 0 900 460" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="vgc-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#6cc5dc"/><stop offset="1" stopColor="#d5f1ea"/></linearGradient>
+        <linearGradient id="vgc-grass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#8fcf86"/><stop offset="1" stopColor="#4f9e62"/></linearGradient></defs>
+      <rect width="900" height="460" fill="url(#vgc-sky)"/><path d="M0 170Q120 84 250 150T520 128T760 142T900 116V260H0Z" fill="#9ed4c8"/>
+      <path d="M0 196Q170 130 330 184T640 172T900 176V270H0Z" fill="#6fb9a0"/><path d="M0 206Q450 172 900 206V460H0Z" fill="url(#vgc-grass)"/>
+      <ellipse cx="450" cy="318" rx="420" ry="118" fill="none" stroke="#fff" strokeOpacity=".55" strokeWidth="5"/><path d="M30 318H870" stroke="#fff" strokeOpacity=".55" strokeWidth="5"/></svg>
+    {field.conditions.length>0 && <p className="vgc-conditions">{field.conditions.join(' · ')}</p>}
+    <div className="vgc-side" role="group" aria-label="Rival en el campo">{field.foes.map((m,i)=><Plate key={i} mon={m} side="foe"/>)}</div>
+    <div className="vgc-side" role="group" aria-label="Tus Pokémon en el campo">{field.mine.slice(0,field.active).map((m,i)=><Plate key={i} mon={m} side="own"/>)}</div></div>
+}
+
+export default function Battle({game,label,picks,busy,copilot,onPicks,onSubmit,onMark,onCorrect,onLeave}:{game:Game,label:string,picks:number[],busy:boolean,copilot:boolean,
+  onPicks:(picks:number[])=>void,onSubmit:(action:Record<string,unknown>)=>void,onMark:(turn:number,on:boolean)=>void,onCorrect:()=>void,onLeave:()=>void}){
+  const [slot,setSlot]=useState(0)
+  // Cada decisión empieza en el primer Pokémon que tiene algo que elegir.
+  useEffect(()=>setSlot(Math.max(0,picks.findIndex(p=>p<0))),[game.session,game.step])
+  const {field,rival}=game
+  const neural=rival?.agent==='neural'
+  const confirm=()=>onSubmit({selection:picks,step:game.step})
+  const details=neural && <details className="vgc-hint"><summary>Detalles de la red</summary>{rival.label} · {rival.decisions??0} {rival.decisions===1?'decisión':'decisiones'} · {ms(rival.model_p50_ms)} por decisión (p95 {ms(rival.model_p95_ms)}) · {rival.rss_mb==null?'—':String(rival.rss_mb).replace('.',',')} MB{rival.runtime?' · '+rival.runtime:''}</details>
+  const fallback=neural && (rival.fallback??0)>0 && <p className="sd-note">La red no pudo decidir en {rival.fallback} {rival.fallback===1?'turno':'turnos'} y jugó la IA por reglas{rival.lastError?': '+rival.lastError:''}.</p>
+  const helper=copilot && !game.ended && (game.copilot?.on
+    ? <Copilot info={game.copilot} rqid={game.rqid} busy={busy} onMark={onPicks} onOff={()=>onSubmit({copilot:false})}/>
+    : <div className="vgc-panel"><h3>Copiloto</h3><p>Sugerencias de la red para tus turnos.</p><button className="vgc-second" disabled={busy} onClick={()=>onSubmit({copilot:true})}>{busy?'Cargando…':'Activar el copiloto'}</button></div>)
+  const versus=label+' · contra la '+(neural?'red neuronal':'IA por reglas')
+
+  if(game.preview){
+    const name=(i:number)=>picks[i]===undefined?'por elegir':field.mine[picks[i]].name
+    return <div className="vgc-game">
+      <div className="vgc-title"><div><h2>Elige a tus cuatro</h2><p>Pulsa en orden. Los dos primeros salen al campo.</p></div><span className="vgc-badge">{versus}</span></div>
+      <div className="vgc-panel warm vgc-foes"><h3>Equipo de la IA</h3><ul>{field.foes.map((m,i)=>m && <li key={i}><PokemonSprite name={m.species}/>{m.name}</li>)}</ul></div>
+      {helper}
+      <div className="vgc-cards">{field.mine.map((m,i)=>{const n=picks.indexOf(i);return <button key={i} aria-pressed={n>=0} disabled={busy}
+        onClick={()=>onPicks(n>=0?picks.filter(x=>x!==i):picks.length<4?[...picks,i]:picks)}><PokemonSprite name={m.species}/>
+        <span><strong>{m.name}</strong><small>{m.moves?.join(', ')}</small><small>{[m.item,m.ability].filter(Boolean).join(' · ')}</small></span>{n>=0 && <b>{n+1}</b>}</button>})}</div>
+      {game.error && <p role="alert" className="sd-note">{game.error}</p>}
+      <div className="vgc-panel dark vgc-bar"><p aria-live="polite"><strong>Salen: {name(0)} y {name(1)}</strong>En reserva: {name(2)} y {name(3)}</p>
+        <div className="vgc-actions"><button className="vgc-plain" disabled={busy} onClick={onLeave}>Abandonar</button>
+          <button className="sd-button" disabled={busy || picks.length!==4} onClick={confirm}>{picks.length===4?'Empezar combate':picks.length===3?'Falta uno':'Faltan '+(4-picks.length)}</button></div></div>
+      {details}
+    </div>
+  }
+  const missing=picks.findIndex((p,i)=>p<0 && i!==slot)
+  const ready=picks.length===2 && picks.every(p=>p>=0)
+  const marked=game.aiTurn!=null && !!game.marks?.includes(game.aiTurn)
+  const replacing=!game.ended && game.acts.length>0 && game.acts.every(l=>l.every(a=>a.kind!=='move'))
+  const bench=field.mine.slice(field.active)
+  const hp=Object.fromEntries(field.mine.map(m=>[m.name,m.hp]))
+  return <div className="vgc-game"><div className="vgc-layout"><div className="vgc-main">
+      <div className="vgc-title"><h2>{game.ended?(game.winner==='Tú'?'¡Has ganado!':game.winner?'Ha ganado la IA':'Empate'):'Turno '+game.turn}</h2>
+        <div className="vgc-actions"><span className="vgc-badge">{versus}</span>{!game.ended && <button className="sd-link" disabled={busy} onClick={onLeave}>Abandonar</button>}</div></div>
+      <Arena game={game}/>
+      {fallback}
+      {game.error && <p role="alert" className="sd-note">{game.error}</p>}
+      {game.ended ? <div className="vgc-panel dark vgc-bar"><p><strong>{game.marks?.length?'Has marcado '+game.marks.length+(game.marks.length===1?' turno':' turnos'):'¿La IA se ha equivocado en algo?'}</strong>Enséñale qué debería haber hecho.</p>
+        <div className="vgc-actions">{game.review && <button className="sd-button" onClick={onCorrect}>Corregir a la IA</button>}
+          <button className="vgc-second" disabled={busy} onClick={()=>onSubmit({rematch:true})}>Revancha</button><button className="vgc-plain" onClick={onLeave}>Salir</button></div></div> : <>
+        <h3 className="vgc-ask">{replacing?'¿Quién entra?':'¿Qué hace '+(field.mine[slot]?.name||'')+'?'}</h3>
+        <div className="vgc-slots">{game.acts.map((acts,i)=><button key={i} aria-pressed={i===slot} onClick={()=>setSlot(i)}><strong>{field.mine[i]?.name}</strong><span>{describe(acts[picks[i]])}</span></button>)}</div>
+        {game.acts[slot] && <Actions key={game.session+game.step+'-'+slot} acts={game.acts[slot]} value={picks[slot]} other={game.acts[1-slot]?.[picks[1-slot]]} hp={hp} disabled={busy} onPick={n=>onPicks(picks.map((v,i)=>i===slot?n:v))}/>}
+        <div className="vgc-go">{ready || missing<0 || picks[slot]<0
+          ? <button className="sd-button" disabled={busy || !ready} onClick={confirm}>{busy?'La IA está pensando…':ready?'Confirmar turno':'Elige una acción'}</button>
+          : <button className="sd-button" disabled={busy} onClick={()=>setSlot(missing)}>Siguiente: {field.mine[missing]?.name}</button>}</div></>}
+    </div>
+    <aside className="vgc-aside">
+      {!game.ended && game.aiTurn!=null && <div className="vgc-panel warm"><h3>¿Ha jugado mal?</h3><p>{marked?'Marcado. Lo corriges al terminar.':'Marca '+(game.aiTurn?'su turno '+game.aiTurn:'su selección inicial')+' y sigue jugando.'}</p>
+        <button className="vgc-mark" aria-pressed={marked} disabled={busy} onClick={()=>onMark(game.aiTurn!,!marked)}>{marked?'✓ Fallo marcado':'Marcar fallo de la IA'}</button></div>}
+      {helper}
+      <div className="vgc-panel"><h3>Qué ha pasado</h3><ol className="vgc-log">{game.log.map((line,i)=><li key={i} className={/^Turno/.test(line)?'turn':line.startsWith('Rival')?'foe':''}>{line}</li>)}</ol></div>
+      {bench.length>0 && <div className="vgc-panel"><h3>Tu reserva</h3><ul className="vgc-bench">{bench.map((m,i)=><li key={i} className={m.hp?'':'out'}><PokemonSprite name={m.species}/><span><strong>{m.name}</strong>{m.hp?m.hp+' %':'Debilitado'}{m.status?' · '+(STATUS[m.status]||m.status):''}</span></li>)}</ul></div>}
+      {details}
+    </aside></div></div>
+}
