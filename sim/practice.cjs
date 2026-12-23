@@ -1,0 +1,355 @@
+// Motivos públicos de |cant| que se explican en el relato de la partida.
+const CANT = {flinch: 'retrocede', slp: 'dormido', par: 'paralizado', frz: 'congelado', recharge: 'recarga', 'move: Taunt': 'mofa',
+  'move: Disable': 'anulado', 'move: Imprison': 'sellado', 'ability: Truant': 'pereza'};
+const showdown = require('./showdown.cjs');           // simulador de cada reglamento (02c)
+const rules = require('../vgc_ai/resources/formats.json');
+
+/** Rival tal como lo ve el jugador: nombre visible (Ilusión incluida), vida compartida en % y estado. */
+function foeView(p) {
+  if (!p) return '—';
+  const shown = p.illusion || p;
+  const [hp, status] = p.getHealth().shared.split(' ');
+  const percent = hp === '0' ? 0 : Number.parseInt(hp, 10);
+  return shown.name+' · '+percent+'% '+(status && status!=='fnt' ? status : '')+(p.terastallized ? ' · Tera '+p.terastallized : '');
+}
+
+/**
+ * Partida de práctica. Registra la semilla y los comandos aplicados por cada lado (`events`), de modo que
+ * `Game.replay` reproduce exactamente cualquier punto (revisión posterior, 12).
+ */
+class Game {
+  /** `rivalView`: guarda también lo que ve el rival (su canal y sus peticiones) para un agente externo (11c). */
+  constructor({teams, format, seed, validate = true, rivalView = false}) {
+    this.format = format || 'gen9vgc2024regg';
+    const rule = rules.formats[this.format];
+    if (!rule || !rule.practice) throw Error('La práctica no está disponible en '+this.format);
+    const sim = showdown.forFormat(this.format);
+    const {Teams} = sim;
+    if (validate) {
+      const validator = sim.TeamValidator.get(this.format);
+      for (const team of teams) if (validator.validateTeam(Teams.unpack(team))) throw Error('Equipo incompatible con '+(rule.label || this.format));
+    }
+    this.log = [];
+    this.preview = [];
+    this.events = [];
+    this.step = 0;
+    this.options = [];
+    this.random = Math.random;
+    this.agent = null;
+    this.rivalStats = {played: 0, fallback: 0, rejected: 0, errors: []};
+    this.p2view = rivalView ? [] : null;
+    // Lo que ve el jugador (su canal y sus peticiones), para el copiloto (13), y lo que el rival ha revelado (14).
+    this.p1log = [];
+    this.revealed = {};
+    this.copilot = null;
+    // Como el servidor de Showdown (room-battle), cada petición recibe un rqid creciente; el simulador no lo pone.
+    this.rqid = 0;
+    this.p1rqid = null;
+    this.battle = new sim.Battle({formatid: this.format, ...(seed ? {seed} : {}), send: (type, data) => {
+      if (type === 'sideupdate') {
+        const text = Array.isArray(data) ? data.join('\n') : data;
+        const side = text.slice(0, 2);
+        const lines = text.slice(3).split('\n').filter(Boolean).map(line => {
+          if (!line.startsWith('|request|')) return line;
+          const req = JSON.parse(line.slice(9));
+          req.rqid = ++this.rqid;
+          if (side === 'p1') this.p1rqid = req.rqid;
+          return '|request|' + JSON.stringify(req);
+        });
+        if (side === 'p2' && this.p2view) this.p2view.push(...lines);
+        if (side === 'p1') this.p1log.push(...lines);
+      }
+      if (type !== 'update') return;
+      const channels = sim.extractChannelMessages(Array.isArray(data) ? data.join('\n') : data, [1, 2]);
+      if (this.p2view) this.p2view.push(...channels[2].filter(Boolean));
+      const lines = channels[1];
+      this.p1log.push(...lines.filter(Boolean));
+      for (const line of lines) {
+        const [, op, actor, value] = line.split('|');
+        if (actor?.startsWith('p2') && ['move', '-item', '-enditem', '-ability'].includes(op)) {
+          const name = actor.split(': ')[1], seen = this.revealed[name] ||= {moves: []};
+          if (op === 'move' && !line.includes('[from]') && !seen.moves.includes(value)) seen.moves.push(value);
+          if (op === '-item') seen.item = value;
+          if (op === '-enditem') seen.item = '';
+          // As One se anuncia como «As One» seguido de Unnerve (y Chilling/Grim Neigh al debilitar): se conserva As One.
+          if (op === '-ability' && !/^As One/.test(seen.ability || '')) seen.ability = value === 'As One' ? 'As One (' + (/Shadow/.test(this.battle.p2.pokemon.find(p => p.name === name)?.species.name || '') ? 'Spectrier' : 'Glastrier') + ')' : value;
+        }
+        const who = (actor?.startsWith('p2') ? 'Rival · ' : 'Tú · ')+actor?.split(': ')[1];
+        if (op === 'move') this.log.push(who+' usa '+value);
+        if (op === 'faint') this.log.push(who+' cae');
+        if (op === '-mega') this.log.push(who+' megaevoluciona');
+        if (op === '-terastallize') this.log.push(who+' teracristaliza ('+value+')');
+        if (op === 'cant') this.log.push(who+' no se mueve'+(CANT[value] ? ' ('+CANT[value]+')' : ''));
+        if (op === 'switch') this.log.push(who+' entra');
+        if (op === 'turn') this.log.push('Turno '+actor);
+        if (op === 'poke' && actor === 'p2') this.preview.push(value.split(',')[0]); // vista previa pública del rival
+      }
+    }});
+    this.seed = this.battle.prngSeed;
+    this.battle.setPlayer('p1', {name: 'Tú', team: teams[0]});
+    this.battle.setPlayer('p2', {name: 'IA', team: teams[1]});
+    this.battle.sendUpdates();
+  }
+
+  /** Registro para la revisión: semilla, formato y comandos en el orden aplicado. No incluye los equipos. */
+  record() {
+    return {seed: this.seed, format: this.format, events: this.events.map(e => [...e]),
+      rival: this.agent ? {agent: 'neural', model: this.agent.info?.model?.source ?? null} : {agent: 'heuristic'}};
+  }
+
+  /** Qué agente juega como rival y cómo va (latencia, memoria, rechazos). */
+  rivalInfo() {
+    if (!this.agent) return {agent: 'heuristic', label: 'IA por reglas'};
+    const src = this.agent.info?.model?.source || {};
+    return {agent: 'neural', label: 'Red neuronal · ' + [src.run, src.version && 'v' + src.version].filter(Boolean).join(' '),
+      runtime: this.agent.info?.runtime, start_ms: this.agent.info?.start_ms, ...this.agent.stats(), ...this.rivalStats,
+      errors: this.rivalStats.errors.length, lastError: this.rivalStats.errors.at(-1) || ''};
+  }
+
+  choices(side) {
+    const battle = this.battle;
+    const req = side.activeRequest;
+    if (!req || req.teamPreview || req.wait) return [];
+    const bench = side.pokemon.flatMap((p,i)=> i>=2 && !p.fainted
+      ? [{cmd:'switch '+(i+1),label:'Cambiar a '+p.name,score:0}] : []);
+    const pass = {cmd:'pass',label:'Pasar',score:0};
+    return [0,1].map(i=>{
+      if (req.forceSwitch) {
+        if (!req.forceSwitch[i]) return [pass];
+        return req.forceSwitch.filter(Boolean).length>bench.length ? [...bench,pass] : bench;
+      }
+      const p = side.active[i], a=req.active?.[i];
+      if (!p || p.fainted || !a || req.side.pokemon[i].commanding) return [pass];
+      const list = [];
+      a.moves.forEach((mv,j)=>{
+        if (mv.disabled || mv.pp===0) return;
+        const move=battle.dex.moves.get(mv.id);
+        const target=mv.target;
+        const foes=side.foe.active.flatMap((q,k)=>q && !q.fainted ? [k+1] : []);
+        let targets=[0];
+        if (['normal','any','adjacentFoe'].includes(target)) targets=foes;
+        if (['adjacentAlly','adjacentAllyOrSelf'].includes(target)) targets=[];
+        if (['normal','any','adjacentAlly','adjacentAllyOrSelf'].includes(target) && side.active[1-i] && !side.active[1-i].fainted) targets.push(i-2);
+        if (target==='adjacentAllyOrSelf') targets.push(-1-i);
+        for (const t of targets) {
+          const foe=t>0 ? side.foe.active[t-1] : null;
+          const name=foe ? (side.id==='p1' ? (foe.illusion || foe).name : foe.name) : (t<0 ? side.active[-t-1].name : '');
+          const cmd='move '+(j+1)+(t?' '+t:'');
+          const label=mv.move+(t?' → '+(t>0?'Rival ':'Aliado ')+name:'');
+          let score=move.category==='Status' ? 22 : (move.basePower || 60)*(p.hasType(move.type)?1.5:1);
+          if (foe && move.category!=='Status') {
+            score*=battle.dex.getImmunity(move.type,foe) ? 2**battle.dex.getEffectiveness(move.type,foe) : 0;
+          }
+          if (t<0 && move.category!=='Status') score=-10;
+          list.push({cmd,label,score:score+this.random()*12});
+          if (a.canTerastallize) list.push({cmd:cmd+' terastallize',label:label+' · Tera '+a.canTerastallize,score:score-1});
+          if (a.canMegaEvo) list.push({cmd:cmd+' mega',label:label+' · Megaevolución',score:score+4});
+        }
+      });
+      if (!a.trapped && !a.maybeTrapped) list.push(...bench);
+      return list.length ? list : [pass];
+    });
+  }
+
+  /** IA por reglas del rival. */
+  cpu() {
+    const side=this.battle.p2;
+    if (side.activeRequest.teamPreview) return 'team '+[1,2,3,4,5,6].sort(()=>this.random()-.5).slice(0,4).join('');
+    const [a,b]=this.choices(side);
+    let best=-Infinity, cmd='default';
+    for (const x of a||[]) for (const y of b||[]) {
+      if (x.cmd===y.cmd && x.cmd.startsWith('switch')) continue;
+      if (x.cmd.endsWith(' mega') && y.cmd.endsWith(' mega')) continue; // una megaevolución por turno
+      const score=x.score+y.score;
+      if (score>best) { best=score; cmd=x.cmd+', '+y.cmd; }
+    }
+    return cmd;
+  }
+
+  state(error='', extra={}) {
+    const b=this.battle;
+    this.options=b.ended ? [] : this.choices(b.p1);
+    const describe=p=>p ? p.name+' · '+Math.ceil(100*p.hp/p.maxhp)+'% '+(p.status||'')+(p.terastallized?' · Tera '+p.terastallized:'') : '—';
+    return {format:this.format,turn:b.turn,step:this.step,preview:b.requestState==='teampreview',ended:b.ended,winner:b.winner,rival:this.rivalInfo(),
+      rqid:this.p1rqid,copilot:this.copilot ? this.copilot.view(this) : null,
+      mine:b.p1.pokemon.map(describe),foes:b.turn ? b.p2.active.map(foeView) : this.preview,
+      options:this.options.map(list=>list.map(x=>x.label)),log:this.log.slice(-12),error,...extra};
+  }
+
+  /** Comando del jugador para una selección (índices de la vista previa o de las opciones), o un error. */
+  command(selection) {
+    const battle=this.battle;
+    if (!Array.isArray(selection) || !selection.every(Number.isInteger)) return {error:'Selección inválida'};
+    if (battle.requestState==='teampreview') {
+      if (selection.length!==4 || new Set(selection).size!==4 || selection.some(n=>n<0 || n>=6)) return {error:'Elige cuatro Pokémon.'};
+      return {cmd:'team '+selection.map(n=>n+1).join('')};
+    }
+    if (!this.options.length) this.options=this.choices(battle.p1);
+    if (selection.length!==2 || selection.some((n,i)=>!this.options[i]?.[n])) return {error:'Elige las dos acciones.'};
+    return {cmd:selection.map((n,i)=>this.options[i][n].cmd).join(', ')};
+  }
+
+  /** Aplica un comando de un lado y lo registra. Devuelve false si el simulador lo rechaza. */
+  apply(side, cmd) {
+    if (!this.battle.choose(side, cmd)) return false;
+    this.events.push([side, cmd]);
+    if (side==='p1') this.step++;
+    this.battle.sendUpdates();
+    return true;
+  }
+
+  /** El rival decide mientras le toque y el jugador no tenga petición pendiente. `plan` fuerza comandos concretos si son legales. */
+  rival(plan=[]) {
+    const battle=this.battle;
+    while (!battle.ended && battle.p2.requestState && !battle.p2.isChoiceDone()) {
+      const wanted=plan.shift();
+      if (!(wanted && this.apply('p2',wanted)) && !this.apply('p2',this.cpu()) && !this.apply('p2','default')) throw Error('Acción rival inválida');
+      if (battle.p1.requestState) break;
+    }
+  }
+
+  act(selection) {
+    if (this.battle.ended) return this.state('La partida ha terminado.');
+    const {cmd,error}=this.command(selection);
+    if (error) return this.state(error);
+    if (!this.apply('p1',cmd)) return this.state('Combinación inválida. '+this.battle.p1.choice.error);
+    this.rival();
+    return this.state();
+  }
+
+  /**
+   * Turno del rival con un agente externo (11c). Si el agente falla, no responde o Showdown rechaza su jugada,
+   * decide la IA por reglas y se cuenta; la partida nunca queda parada.
+   */
+  async rivalAgent() {
+    const battle=this.battle;
+    while (!battle.ended && battle.p2.requestState && !battle.p2.isChoiceDone()) {
+      let cmd=null;
+      try { cmd=(await this.agent.decide(this.p2view.splice(0))).choice; }
+      catch (err) { this.rivalStats.errors.push(err.message); }
+      if (cmd && this.apply('p2',cmd)) this.rivalStats.played++;
+      else {
+        if (cmd) this.rivalStats.rejected++;
+        if (!this.apply('p2',this.cpu()) && !this.apply('p2','default')) throw Error('Acción rival inválida');
+        this.rivalStats.fallback++;
+      }
+      if (battle.p1.requestState) break;
+    }
+  }
+
+  async actAsync(selection) {
+    if (!this.agent) return this.act(selection);
+    if (this.battle.ended) return this.state('La partida ha terminado.');
+    const {cmd,error}=this.command(selection);
+    if (error) return this.state(error);
+    if (!this.apply('p1',cmd)) return this.state('Combinación inválida. '+this.battle.p1.choice.error);
+    await this.rivalAgent();
+    return this.state();
+  }
+
+  /**
+   * Reproduce una partida registrada hasta justo antes de la decisión número `stop` del jugador
+   * (0 = vista previa). Sin `stop`, hasta el final.
+   */
+  static replay(teams, record, stop=Infinity) {
+    const game=new Game({teams,format:record.format,seed:record.seed,validate:false});
+    let decision=0;
+    for (const [side,cmd] of record.events) {
+      if (side==='p1' && decision++>=stop) break;
+      if (!game.apply(side,cmd)) throw Error('El registro no se puede reproducir ('+side+': '+cmd+').');
+    }
+    return game;
+  }
+}
+
+let game;
+/** Práctica con la IA por reglas (síncrona). Para el rival neuronal, `playAsync`. */
+function play({teams,selection,format,peek,step:expected}) {
+  if (teams) {
+    game?.agent?.close();
+    game=new Game({teams,format});
+    return game.state('',{record:game.record()});
+  }
+  if (!game) throw Error('No hay partida.');
+  if (peek) return game.state('',{record:game.record()});
+  // Reintento tras perder la respuesta: la acción de ese paso ya se aplicó y no se repite.
+  if (expected!==undefined && expected!==game.step) return game.state('Esa acción ya se había aplicado. Este es el estado actual.',{stale:true,record:game.record()});
+  return {...game.act(selection),record:game.record()};
+}
+
+// Proceso del copiloto (13): se conserva entre partidas (revancha) y se cierra al apagarlo o al salir.
+let copilotAgent=null;
+async function copilotOn(format, Copilot) {
+  if (format !== rules.default) throw Error('El copiloto solo está disponible en reglamentos con modelo (Reg. G).');
+  if (!copilotAgent) {
+    const agent=new (Copilot || require('./neural.cjs').NeuralRival)();
+    try { await agent.start(format,'p1',{mode:'copilot',k:3}); }
+    catch (err) { agent.close(); throw err; }
+    copilotAgent=agent;
+  }
+  return new (require('./copilot.cjs').PracticeCopilot)(copilotAgent);
+}
+function copilotOff() {
+  copilotAgent?.close();
+  copilotAgent=null;
+}
+
+/**
+ * Igual que `play`, con `rival: 'neural'` para jugar contra el modelo verificado (11c) y `copilot` para pedir
+ * sugerencias del modelo para el jugador (13). `Agent` y `Copilot` sustituyen al proceso real en las pruebas.
+ */
+async function playAsync(msg, Agent, Copilot) {
+  if (msg.copilot!==undefined && !msg.teams) {
+    if (!game) throw Error('No hay partida.');
+    if (!msg.copilot) { game.copilot=null; copilotOff(); return game.state('',{record:game.record()}); }
+    // Si el copiloto no arranca, la partida sigue sin él.
+    try {
+      if (!game.copilot) { game.copilot=await copilotOn(game.format, Copilot); await game.copilot.update(game,{fresh:true}); }
+    } catch (err) {
+      game.copilot=null;
+      copilotOff();
+      return game.state('No se pudo activar el copiloto: '+err.message,{record:game.record()});
+    }
+    return game.state('',{record:game.record()});
+  }
+  let out;
+  if (msg.teams && msg.rival==='neural') {
+    game?.agent?.close();
+    const next=new Game({teams:msg.teams,format:msg.format,rivalView:true});
+    const agent=new (Agent || require('./neural.cjs').NeuralRival)();
+    try { await agent.start(next.format); }
+    catch (err) { agent.close(); throw err; }
+    next.agent=agent;
+    game=next;
+    out=game.state('',{record:game.record()});
+  } else if (msg.teams || !game?.agent || msg.peek || (msg.step!==undefined && msg.step!==game.step)) {
+    out=play(msg);
+  } else {
+    out={...await game.actAsync(msg.selection),record:game.record()};
+    if (game.battle.ended) game.agent.close();
+  }
+  if (msg.teams) {
+    if (msg.copilot && game.format === rules.default) {
+      try { game.copilot=await copilotOn(game.format, Copilot); }
+      catch (err) { copilotOff(); out={...out,error:'No se pudo activar el copiloto: '+err.message}; }
+    } else copilotOff();
+  }
+  if (game?.copilot && !out.failure) {
+    // Partida nueva o reconexión: sesión nueva con el registro completo; si no, solo lo nuevo.
+    await game.copilot.update(game,{fresh:Boolean(msg.teams || msg.peek)});
+    out={...out,copilot:game.copilot.view(game)};
+  }
+  return out;
+}
+if (require.main===module) {
+  // Un mensaje cada vez: el rival neuronal responde de forma asíncrona.
+  let queue=Promise.resolve();
+  process.on('disconnect',()=>{ game?.agent?.close(); copilotOff(); process.exit(); });
+  process.on('message',msg=>{
+    queue=queue.then(async()=>{
+      try { process.send(await playAsync(msg)); }
+      catch (err) { process.send({failure:err.message}); }
+    });
+  });
+}
+module.exports={play,playAsync,foeView,Game,current:()=>game};

@@ -1,0 +1,22 @@
+[project]
+name = "vgc-ai"
+version = "0.1.0"
+description = "IA competitiva para Pokémon VGC (datos, simulación, RL, inferencia)"
+requires-python = ">=3.10"
+dependencies = ["numpy", "msgpack", "requests"]
+
+[project.optional-dependencies]
+train = ["torch"]
+serve = ["fastapi", "uvicorn[standard]", "websockets", "prometheus-client", "onnx", "onnxruntime", "onnxscript"]
+cluster = ["redis"]
+postgres = ["psycopg[binary]"]
+dev = ["pytest", "httpx"]
+
+[tool.setuptools.packages.find]
+include = ["vgc_ai*"]
+
+[tool.setuptools.package-data]
+vgc_ai = ["resources/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

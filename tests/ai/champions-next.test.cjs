@@ -1,0 +1,177 @@
+// 02c · Champions M-C y M-D con el commit fijado de Showdown master, sin cambiar Reg. G ni M-A (0.11.11).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {execFileSync} = require('node:child_process');
+
+const root = path.resolve(__dirname, '../..');
+const rules = require('../../vgc_ai/resources/formats.json');
+const showdown = require('../../sim/showdown.cjs');
+const MC = 'gen9championsvgc2026regmc', MD = 'gen9championsvgc2026regmd', MA = 'gen9championsvgc2026regma', REGG = 'gen9vgc2024regg';
+const next = showdown.installOf(MC);
+const skipNext = fs.existsSync(path.join(next.dir, 'dist/sim/index.js')) ? false : `falta ${next.path} (node sim/install-showdown.cjs ${next.key})`;
+const mcPool = path.join(root, rules.formats[MC].pool || 'data/pools/' + MC + '.json');
+const skipPool = skipNext || (fs.existsSync(mcPool) ? false : 'falta la colección de M-C (python -m vgc_ai.data.etl --format ' + MC + ')');
+
+const TEAM = `Charizard @ Charizardite Y
+Ability: Solar Power
+Level: 50
+EVs: 2 HP / 32 SpA / 32 Spe
+Timid Nature
+- Heat Wave
+- Solar Beam
+- Protect
+- Overheat
+
+Incineroar @ Sitrus Berry
+Ability: Intimidate
+Level: 50
+EVs: 32 HP / 32 Atk / 2 SpD
+Adamant Nature
+- Fake Out
+- Flare Blitz
+- Parting Shot
+- Throat Chop
+
+Garchomp @ Choice Scarf
+Ability: Rough Skin
+Level: 50
+EVs: 2 HP / 32 Atk / 32 Spe
+Jolly Nature
+- Earthquake
+- Rock Slide
+- Dragon Claw
+- Stomping Tantrum
+
+Sinistcha @ Kasib Berry
+Ability: Hospitality
+Level: 50
+EVs: 32 HP / 14 Def / 20 SpD
+Bold Nature
+- Matcha Gotcha
+- Rage Powder
+- Trick Room
+- Life Dew
+
+Kingambit @ Black Glasses
+Ability: Defiant
+Level: 50
+EVs: 32 HP / 32 Atk / 2 Def
+Adamant Nature
+- Kowtow Cleave
+- Sucker Punch
+- Iron Head
+- Protect
+
+Basculegion @ Mystic Water
+Ability: Swift Swim
+Level: 50
+EVs: 2 HP / 32 Atk / 32 Spe
+Jolly Nature
+- Wave Crash
+- Last Respects
+- Aqua Jet
+- Protect`;
+
+test('cada reglamento usa su simulador: Reg. G y M-A con 0.11.11, M-C y M-D con master', {skip: skipNext}, () => {
+  const base = showdown.forFormat(REGG);
+  assert.equal(showdown.forFormat(MA), base, 'M-A comparte instalación con Reg. G');
+  assert.equal(base.version, '0.11.11');
+  assert.equal(base.commit, null);
+  const mc = showdown.forFormat(MC);
+  assert.equal(showdown.forFormat(MD), mc);
+  assert.notEqual(mc, base);
+  assert.equal(mc.commit, rules.simulators.installs[next.key].commit);
+  assert.ok(mc.Dex.formats.get(MC).exists && mc.Dex.formats.get(MD).exists);
+  assert.ok(!mc.Dex.formats.get(MA).exists, 'master ya no trae M-A: por eso M-A sigue en 0.11.11');
+  for (const id of [REGG, MA, MC, MD]) assert.ok(showdown.supports(id), id);
+});
+
+test('editor de M-C y M-D: reglas propias de cada uno (prohibiciones de M-C)', {skip: skipNext}, () => {
+  const {parse} = require('../../sim/teams.cjs');
+  const md = parse({format: MD, text: TEAM});
+  assert.deepEqual(md.issues, []);
+  assert.equal(md.practice, false, 'M-D aún sin colección: se edita pero no se practica');
+  assert.ok(md.team.every(set => set.teraType === ''));
+  const mc = parse({format: MC, text: TEAM});
+  assert.deepEqual(mc.issues, [], 'el equipo de prueba es legal en M-C');
+  // Objetos y especies prohibidos solo en M-C.
+  const banned = parse({format: MC, text: TEAM.replace('Kasib Berry', 'Assault Vest').replace('Kingambit @ Black Glasses', 'Heatran @ Black Glasses')
+    .replace('Ability: Defiant', 'Ability: Flash Fire').replace('- Kowtow Cleave', '- Heat Wave').replace('- Sucker Punch', '- Earth Power')}).issues;
+  assert.ok(banned.some(x => x.member === 3 && /Assault Vest/.test(x.message)), JSON.stringify(banned));
+  assert.ok(banned.some(x => x.member === 4 && /Heatran/.test(x.message)), JSON.stringify(banned));
+  const same = parse({format: MD, text: TEAM.replace('Kasib Berry', 'Assault Vest')}).issues;
+  assert.ok(!same.some(x => /Assault Vest/.test(x.message)), 'M-D no prohíbe el Chaleco Asalto');
+});
+
+test('colección de M-C: 200 equipos válidos con su simulador, sin teratipo, ≤66 puntos', {skip: skipPool}, () => {
+  const {Teams, TeamValidator, Dex} = showdown.forFormat(MC);
+  const data = JSON.parse(fs.readFileSync(mcPool, 'utf8'));
+  assert.equal(data.format, MC);
+  assert.equal(data.month, rules.formats[MC].stats.month);
+  assert.equal(data.cutoff, rules.formats[MC].stats.cutoff);
+  assert.equal(data.teams.length, 200);
+  const validator = TeamValidator.get(MC);
+  const dex = Dex.forFormat(MC);
+  const species = new Set();
+  let megas = 0;
+  for (const [, packed] of data.teams) {
+    const team = Teams.unpack(packed);
+    assert.equal(validator.validateTeam(team), null, packed.slice(0, 80));
+    for (const set of team) {
+      species.add(dex.species.get(set.species).baseSpecies);
+      assert.ok(!set.teraType);
+      assert.ok(Object.values(set.evs).every(v => v <= 32) && Object.values(set.evs).reduce((a, b) => a + b, 0) <= 66);
+      if (dex.items.get(set.item).megaStone) megas++;
+    }
+  }
+  assert.ok(megas > 0 && species.size >= 30, `${megas} megapiedras, ${species.size} especies`);
+  // Ningún equipo de M-C vale en Reg. G (otro simulador, otras reglas).
+  const regg = showdown.forFormat(REGG);
+  assert.ok(regg.TeamValidator.get(REGG).validateTeam(regg.Teams.unpack(data.teams[0][1])));
+});
+
+test('partidas completas de M-C con megaevolución; M-A y Reg. G siguen practicándose', {skip: skipPool}, () => {
+  const {play} = require('../../sim/practice.cjs');
+  const {Dex, Teams} = showdown.forFormat(MC);
+  const mc = JSON.parse(fs.readFileSync(mcPool, 'utf8')).teams;
+  const withMega = mc.findIndex(([, packed]) => Teams.unpack(packed).slice(0, 2).some(set => Dex.items.get(set.item).megaStone));
+  assert.ok(withMega >= 0);
+  const mega = list => Math.max(0, list.findIndex(o => o.includes('Megaevolución')));
+  const run = (teams, format, chooser) => {
+    let state = play({teams, format});
+    assert.equal(state.format, format);
+    state = play({selection: [0, 1, 2, 3]});
+    let megas = 0;
+    for (let n = 0; n < 300 && !state.ended; n++) {
+      const tries = [state.options.map(list => chooser(list))];
+      for (let x = 0; x < (state.options[0]?.length || 1); x++) for (let y = 0; y < (state.options[1]?.length || 1); y++) tries.push([x, y].slice(0, state.options.length));
+      for (const selection of tries) { state = play({selection}); if (!state.error) break; }
+      assert.equal(state.error, '');
+      megas += state.log.filter(line => / megaevoluciona$/.test(line)).length;
+    }
+    assert.equal(state.ended, true);
+    return megas;
+  };
+  assert.ok(run([mc[withMega][1], mc[(withMega + 1) % mc.length][1]], MC, mega) > 0, 'megaevoluciona en M-C');
+  run([mc[5][1], mc[6][1]], MC, () => 0);
+  const ma = JSON.parse(fs.readFileSync(path.join(root, rules.formats[MA].pool), 'utf8')).teams;
+  run([ma[0][1], ma[1][1]], MA, () => 0);
+  const regg = JSON.parse(fs.readFileSync(path.join(root, 'data/pool.json'), 'utf8')).teams;
+  run([regg[0][1], regg[1][1]], REGG, () => 0);
+  assert.throws(() => play({teams: [mc[0][1], mc[1][1]], format: MA}), /incompatible/);
+});
+
+test('calculadora con el simulador de M-C', {skip: skipNext}, () => {
+  const {calc} = require('../../sim/calc.cjs');
+  const r = calc({format: MC, attacker: {text: TEAM.split('\n\n')[0]}, defender: {text: TEAM.split('\n\n')[1]}, move: 'Heat Wave', field: {spread: true}});
+  assert.ok(r.percent[0] > 0 && r.percent[1] >= r.percent[0], JSON.stringify(r.percent));
+});
+
+test('las revisiones grabadas con 0.11.11 se reproducen igual con el registro por reglamento', {skip: skipNext || (fs.existsSync(path.join(root, 'data/sim-baseline-0.11.11.json')) ? false : 'falta data/sim-baseline-0.11.11.json')}, () => {
+  const out = JSON.parse(execFileSync(process.execPath, ['--max-old-space-size=400', path.join(root, 'sim/check-sim.cjs'), '--compare', path.join(root, 'data/sim-baseline-0.11.11.json')], {encoding: 'utf8', cwd: root}));
+  assert.deepEqual(out.compare.differing, []);
+  assert.equal(out.compare.identical, out.compare.games);
+  for (const id of [REGG, MA]) assert.equal(out.formats[id].invalid, 0, id);
+});

@@ -1,0 +1,264 @@
+import random
+import numpy as np
+import pytest
+from vgc_ai.agents.heuristic import HeuristicAgent
+from vgc_ai.agents.mcts import FRESH, MCTSAgent
+from vgc_ai.data.store import Store
+from vgc_ai.sim.actions import (N_ACT, PASS, SW0, TERA_LO, build_masks, conditional_b, decode_slot, random_action,
+                                to_choice)
+from vgc_ai.sim.battle import Battle
+from vgc_ai.sim.damage import damage_fraction, est_stats, effectiveness
+from vgc_ai.sim.obs import OBS_DIM, _mon_dict, encode
+from vgc_ai.sim.rewards import RewardTracker
+from vgc_ai.sim.tracker import Tracker
+
+
+def play(bridge, pool, seed, rng, hook=None):
+    bt = Battle(bridge, pool[seed % len(pool)][1], pool[(seed + 7) % len(pool)][1], seed=[seed, 1, 2, 3])
+    n = 0
+    while not bt.ended and n < 300:
+        acts = {}
+        for s, m in bt.pending().items():
+            obs, m2 = encode(bt.tr[s])
+            assert obs.shape == (OBS_DIM,) and np.isfinite(obs).all()
+            acts[s] = random_action(m2, rng)
+            if hook:
+                hook(bt, s, m2, acts[s])
+        bt.submit(acts)
+        n += 1
+    return bt
+
+
+def test_full_games_no_protocol_desync(bridge, pool):
+    rng = np.random.default_rng(0)
+    for g in range(15):
+        bt = play(bridge, pool, g, rng)
+        assert bt.ended and bt.fallbacks == 0, f"game {g}: fallbacks={bt.fallbacks}"
+        bt.close()
+
+
+def test_preview_mask_and_choice(bridge, pool):
+    bt = Battle(bridge, pool[0][1], pool[1][1])
+    m = build_masks(bt.tr["p1"])
+    assert m["kind"] == "preview" and m["pick"].sum() == 6 and m["k"] == 4
+    assert to_choice(bt.tr["p1"], "preview", [0, 2, 4, 5]) == "team 1356"
+    bt.close()
+
+
+def test_masks_never_empty_and_conditional(bridge, pool):
+    rng = np.random.default_rng(1)
+
+    def hook(bt, s, m, act):
+        if m["kind"] != "preview":
+            assert m["a"].sum() > 0 and m["b"].sum() > 0
+            a, b = act
+            assert m["a"][a] == 1
+            assert conditional_b(m["b"], a, m["ctx"])[b] == 1
+    for g in range(5):
+        play(bridge, pool, 100 + g, rng, hook).close()
+
+
+def test_decode_targets():
+    act = {"moves": [{"target": "normal"}, {"target": "self"}, {"target": "adjacentAlly"}, {"target": "allAdjacentFoes"}]}
+    assert decode_slot(0 * 4 + 1, act, 0) == "move 1 1"
+    assert decode_slot(1 * 4 + 0, act, 0) == "move 2"
+    assert decode_slot(2 * 4 + 3, act, 0) == "move 3 -2"
+    assert decode_slot(2 * 4 + 3, act, 1) == "move 3 -1"
+    assert decode_slot(16 + 0 * 4 + 2, act, 0) == "move 1 2 terastallize"
+    assert decode_slot(SW0 + 1, act, 0) == "switch 4" and decode_slot(PASS, None, 0) == "pass"
+
+
+def test_double_tera_and_same_switch_blocked():
+    mb = np.ones(N_ACT, np.float32)
+    ctx = np.zeros(1, np.float32)
+    assert conditional_b(mb, 20, ctx)[16:32].sum() == 0
+    assert conditional_b(mb, SW0, ctx)[SW0] == 0 and conditional_b(mb, SW0, ctx)[SW0 + 1] == 1
+
+
+def test_damage_calc_sanity():
+    def mon(sp, types, tera=None):
+        return {"species": sp, "stats": est_stats(sp), "boosts": {}, "types": types, "tera": tera, "status": "", "ability": "", "item": "", "hp_max": est_stats(sp)["hp"]}
+    inc, flu = mon("incineroar", ["Fire", "Dark"]), mon("fluttermane", ["Ghost", "Fairy"])
+    assert effectiveness("Fire", ["Water"]) == 0.5 and effectiveness("Ground", ["Flying"]) == 0
+    assert damage_fraction("knockoff", inc, flu) > damage_fraction("flareblitz", inc, flu) * 0.5
+    assert damage_fraction("earthquake", inc, mon("rotom", ["Electric", "Flying"])) == 0
+    assert damage_fraction("protect", inc, flu) == 0
+    assert damage_fraction("closecombat", inc, flu) == 0  # Fighting no afecta a Ghost
+
+
+@pytest.mark.parametrize("preview, name, species", [
+    ("Urshifu-*", "Urshifu", "Urshifu-Rapid-Strike"),            # forma oculta en el preview
+    ("Urshifu-*", "Urshifu", "Urshifu"),
+    ("Zamazenta-Crowned", "Zamazenta", "Zamazenta-Crowned"),
+    ("Ogerpon-Wellspring", "Ogerpon", "Ogerpon-Wellspring"),     # el apodo por defecto es la especie base
+    ("Incineroar", "Michi", "Incineroar"),                       # apodo libre
+])
+def test_opponent_switch_reuses_preview_entry(preview, name, species):
+    tr = Tracker("p1")
+    tr.feed(["|poke|p2|Amoonguss, L50, F|", f"|poke|p2|{preview}, L50|"])
+    tr.feed([f"|switch|p2a: {name}|{species}, L50|100/100"])
+    amoonguss, mon = tr.team("p2")                               # dos entradas y en el orden del preview
+    assert amoonguss.species == "Amoonguss" and not amoonguss.revealed
+    assert (mon.name, mon.species, mon.revealed, mon.slot) == (name, species, True, 0)
+    tr.feed([f"|-damage|p2a: {name}|40/100", "|switch|p2a: Amoonguss|Amoonguss, L50, F|100/100",
+             f"|switch|p2b: {name}|{species}, L50|40/100"])
+    assert len(tr.team("p2")) == 2 and mon.slot == 1 and mon.hp == 0.4
+
+
+def test_opponent_forms_are_not_duplicated_in_real_battle(bridge):
+    def pack(mons):
+        return "]".join(f"{s}||{item}|{ab}|{mv},protect|Serious|84,84,84,84,84,84||||50|,,,,,Water" for s, item, ab, mv in mons)
+
+    forms = [("Urshifu-Rapid-Strike", "focussash", "unseenfist", "surgingstrikes"),
+             ("Ogerpon-Wellspring", "wellspringmask", "waterabsorb", "ivycudgel"),
+             ("Calyrex-Shadow", "lifeorb", "asonespectrier", "astralbarrage"),
+             ("Indeedee-F", "safetygoggles", "psychicsurge", "followme")]
+    rest = [("Incineroar", "sitrusberry", "intimidate", "knockoff"), ("Amoonguss", "leftovers", "regenerator", "spore")]
+    team = pack(forms + rest)
+    expected = sorted(m[0] for m in forms + rest)
+    for order in ([0, 1, 2, 3], [2, 3, 0, 1]):                   # cada forma sale de inicio en una de las dos
+        bt = Battle(bridge, team, team, seed=[1, 2, 3, 4])
+        bt.submit({"p1": order, "p2": order})
+        opp = bt.tr["p1"].team("p2")
+        assert len(opp) == 6
+        leads = [bt.tr["p1"].mons["p2"][n] for n in bt.tr["p1"].active["p2"]]
+        assert [m.species for m in leads] == [forms[i][0] for i in order[:2]]
+        assert sorted(m.species for m in opp if m.revealed) == sorted(forms[i][0] for i in order[:2])
+        assert all(m.species in expected or m.species.endswith("-*") for m in opp)
+        bt.close()
+
+
+def test_rewards_terminal_and_faint(bridge, pool):
+    rng = np.random.default_rng(2)
+    bt = Battle(bridge, pool[3][1], pool[4][1], seed=[3, 3, 3, 3])
+    rt = RewardTracker(bt.tr["p1"])
+    tot = 0.0
+    while not bt.ended:
+        acts = {s: random_action(m, rng) for s, m in bt.pending().items()}
+        bt.submit(acts)
+        tot += rt.step(False)
+    assert bt.tr["p1"].winner is not False
+    assert rt.terminal() in (-1.0, 0.0, 1.0)
+    bt.close()
+
+
+def pack(mons):
+    """Equipo en formato empaquetado: [(especie, objeto, habilidad, 'mov1,mov2'), ...]."""
+    return "]".join(f"{s}||{item}|{ab}|{mv}|Serious|84,84,84,84,84,84||||50|,,,,,Water" for s, item, ab, mv in mons)
+
+
+def start(bridge, p1, p2):
+    bt = Battle(bridge, pack(p1), pack(p2), seed=[1, 2, 3, 4])
+    bt.submit({"p1": [0, 1, 2, 3], "p2": [0, 1, 2, 3]})
+    return bt
+
+
+def mv(i, t=0):
+    return i * 4 + t
+
+
+BENCH = [("Amoonguss", "leftovers", "regenerator", "protect"), ("Incineroar", "sitrusberry", "blaze", "protect")]
+FILLER = [("Garchomp", "", "roughskin", "protect"), ("Rotom", "", "levitate", "protect"), *BENCH]
+
+
+def test_rejected_choice_does_not_cascade(bridge):
+    """Imprison oculto: la petición no marca Protect como deshabilitado y Showdown lo rechaza."""
+    jailer = [("Hatterene", "", "healer", "imprison,protect,calmmind"), ("Snorlax", "", "thickfat", "protect,curse"), *BENCH]
+    victim = [("Garchomp", "", "roughskin", "protect,swordsdance"), ("Rotom", "", "levitate", "protect,nastyplot"), *BENCH]
+    bt = start(bridge, jailer, victim)
+    bt.submit({"p1": (mv(0), mv(1)), "p2": (mv(1), mv(1))})          # Imprison / boosts
+    bt.submit({"p1": (mv(2), mv(1)), "p2": (mv(0), mv(1))})          # p2 intenta el Protect bloqueado
+    assert bt.fallbacks == 1                                          # el rechazo legítimo, sin arrastrar más
+    assert bt.tr["p1"].turn == bt.tr["p2"].turn == 3                  # y el turno quedó resuelto del todo
+    bt.submit({"p1": (mv(2), mv(1)), "p2": (mv(1), mv(1))})
+    assert bt.fallbacks == 1 and bt.tr["p1"].turn == 4
+    bt.close()
+
+
+def test_commander_slot_only_passes(bridge):
+    duo = [("Dondozo", "", "unaware", "protect,wavecrash"), ("Tatsugiri", "", "commander", "protect,muddywater"), *BENCH]
+    bt = start(bridge, duo, FILLER)
+    m = build_masks(bt.tr["p1"])
+    assert bt.tr["p1"].request["side"]["pokemon"][1]["commanding"]
+    assert list(np.flatnonzero(m["b"])) == [PASS]
+    for _ in range(3):
+        bt.submit({"p1": (mv(0), PASS), "p2": (mv(0), mv(0))})
+    assert bt.fallbacks == 0 and bt.tr["p1"].turn == 4
+    bt.close()
+
+
+def test_ally_switch_swaps_slots_in_tracker(bridge):
+    swappers = [("Dusclops", "", "pressure", "allyswitch,protect"), ("Torkoal", "", "shellarmor", "protect,bodypress"), *BENCH]
+    bt = start(bridge, swappers, FILLER)
+    bt.submit({"p1": (mv(0), mv(0)), "p2": (mv(0), mv(0))})
+    assert [p["ident"].split(": ")[1] for p in bt.tr["p1"].request["side"]["pokemon"][:2]] == ["Torkoal", "Dusclops"]
+    for tr in bt.tr.values():
+        assert tr.active["p1"] == ["Torkoal", "Dusclops"]
+        assert [tr.mons["p1"][n].slot for n in tr.active["p1"]] == [0, 1]
+    assert bt.fallbacks == 0
+    bt.close()
+
+
+def test_heuristic_committed_damage_is_an_hp_fraction(bridge):
+    atk = [("Garchomp", "", "roughskin", "dragonrush,liquidation,protect"), ("Rotom", "", "levitate", "protect"), *BENCH]
+    bt = start(bridge, atk, FILLER)
+    tr = bt.tr["p1"]
+    me, foe = _mon_dict(tr.mons["p1"]["Garchomp"], True), _mon_dict(tr.mons["p2"]["Garchomp"], False)
+    agent = HeuristicAgent()
+    rush = damage_fraction("dragonrush", me, foe, tr.weather, 1) * 0.75        # precisión del 75 %
+    assert agent._committed(tr, mv(0, 1)) == (0, pytest.approx(rush))
+    water = damage_fraction("liquidation", me | {"tera": "Water"}, foe, tr.weather, 1)
+    assert agent._committed(tr, TERA_LO + mv(1, 2)) == (1, pytest.approx(
+        damage_fraction("liquidation", me | {"tera": "Water"}, _mon_dict(tr.mons["p2"]["Rotom"], False), tr.weather, 1)))
+    assert agent._committed(tr, TERA_LO + mv(1, 1)) == (0, pytest.approx(water))
+    assert agent._committed(tr, mv(2)) is None and agent._committed(tr, SW0) is None
+    bt.close()
+
+
+def test_fake_out_only_on_first_action_after_switching_in(bridge):
+    cats = [("Incineroar", "", "blaze", "fakeout,protect"), ("Rotom", "", "levitate", "protect,nastyplot"), *BENCH]
+    slow = [("Snorlax", "", "thickfat", "fakeout,curse"), ("Garchomp", "", "roughskin", "protect,swordsdance"), *BENCH]
+
+    def fresh(bt, side):
+        agent = MCTSAgent(store=Store("sqlite:///:memory:"))
+        model, st, index = agent._build(bt.tr[side], random.Random(0))
+        return {n: st.mut[index[n]][FRESH] for n in bt.tr[side].active[side]}
+
+    bt = start(bridge, cats, slow)
+    assert fresh(bt, "p1") == {"Incineroar": 1, "Rotom": 1}
+    bt.submit({"p1": (mv(0, 1), mv(1)), "p2": (mv(0, 1), mv(1))})    # Fake Out de Incineroar flinchea a Snorlax
+    assert fresh(bt, "p1") == {"Incineroar": 0, "Rotom": 0}
+    assert fresh(bt, "p2") == {"Snorlax": 0, "Garchomp": 0}           # flinchear también gasta el primer turno
+    assert HeuristicAgent().score_slots(bt.tr["p2"], build_masks(bt.tr["p2"]))[0][mv(0, 1)] < -1
+    bt.submit({"p1": (SW0, mv(0)), "p2": (mv(1), mv(0))})             # entra Amoonguss
+    assert fresh(bt, "p1") == {"Amoonguss": 1, "Rotom": 0}
+    assert bt.fallbacks == 0
+    bt.close()
+
+
+def test_boost_copy_swap_invert_and_positive_clear():
+    """Psych Up, Costar, Heart/Power Swap, Topsy-Turvy y Spectral Thief (hallazgo de la tarea 22)."""
+    tr = Tracker("p1")
+    tr.feed(["|switch|p1a: Calyrex|Calyrex-Shadow, L50|100/100", "|switch|p2a: Ogerpon|Ogerpon-Hearthflame, L50, F|100/100",
+             "|switch|p2b: Bolt|Raging Bolt, L50|100/100",
+             "|-boost|p1a: Calyrex|spa|2", "|-boost|p2a: Ogerpon|atk|1", "|-unboost|p2b: Bolt|spe|1"])
+    tr.feed(["|-copyboost|p1a: Calyrex|p2a: Ogerpon|[from] move: Psych Up"])
+    cal, oge, bolt = (tr.mons[s][n] for s, n in (("p1", "Calyrex"), ("p2", "Ogerpon"), ("p2", "Bolt")))
+    assert cal.boosts["atk"] == 1 and cal.boosts["spa"] == 0
+    tr.feed(["|-swapboost|p1a: Calyrex|p2b: Bolt|atk, spe|[from] move: Power Swap"])
+    assert (cal.boosts["atk"], cal.boosts["spe"], bolt.boosts["atk"], bolt.boosts["spe"]) == (0, -1, 1, 0)
+    tr.feed(["|-swapboost|p1a: Calyrex|p2a: Ogerpon|[from] move: Heart Swap"])
+    assert cal.boosts["atk"] == 1 and cal.boosts["spe"] == 0 and oge.boosts["spe"] == -1 and oge.boosts["atk"] == 0
+    tr.feed(["|-invertboost|p2a: Ogerpon|[from] move: Topsy-Turvy"])
+    assert oge.boosts["spe"] == 1
+    tr.feed(["|-boost|p1a: Calyrex|def|2", "|-unboost|p1a: Calyrex|spd|1",
+             "|-clearpositiveboost|p1a: Calyrex|p2b: Bolt|move: Spectral Thief"])
+    assert (cal.boosts["atk"], cal.boosts["def"], cal.boosts["spd"]) == (0, 0, -1)
+
+
+def test_tracker_matches_simulator_state(bridge):
+    """Contraste con el estado real de Showdown (22): formas, PS, estados, cambios, Tera, campo y lados."""
+    from vgc_ai.sim.verify import run
+    r = run(games=12, agent="random", seed=5)
+    assert r["finished"] == 12 and r["checks"] > 50
+    assert r["discrepancies"] == {}, r["examples"]

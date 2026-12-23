@@ -1,3 +1,4 @@
+import PokemonSprite from './PokemonSprite'
 import { useState, useEffect } from 'react';
 
 // Interfaz basada exactamente en lo que devuelve tu api.ts
@@ -9,47 +10,33 @@ interface PokemonStats {
     topTeammates: { pokemon: string; sharedBattles: number }[];
 }
 
-export default function PokemonDetailsModal({ pokemonName, onClose }: { pokemonName: string, onClose: () => void }) {
+export default function PokemonDetailsModal({ pokemonName, onClose, format, minElo }: { format: string, minElo: string, pokemonName: string, onClose: () => void }) {
     const [data, setData] = useState<PokemonStats | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
 
     useEffect(() => {
-        // cargamos la informacion del pokemon
-        fetch(`http://localhost:3000/api/pokemon/${pokemonName}`)
+        const controller = new AbortController();
+        setLoading(true);
+        setError("");
+        fetch(`http://localhost:3000/api/pokemon/${encodeURIComponent(pokemonName)}?format=${format}&minElo=${minElo}`, {signal: controller.signal})
             .then(res => {
                 if (!res.ok) throw new Error('No tenemos datos suficientes de este Pokémon.');
                 return res.json();
             })
             .then(json => {
+                if (controller.signal.aborted) return;
                 setData(json);
                 setLoading(false);
             })
             .catch(err => {
+                if (controller.signal.aborted) return;
                 setError(err.message);
                 setLoading(false);
             });
             
-        /*
-        // MOCK: Simulamos la respuesta del servidor
-        setTimeout(() => {
-            setData({
-                pokemon: pokemonName,
-                appearances: 142,
-                usage: "45.2%",
-                winRate: "53.8%",
-                topTeammates: [
-                    { pokemon: "Rillaboom", sharedBattles: 98 },
-                    { pokemon: "Urshifu-Rapid-Strike", sharedBattles: 75 },
-                    { pokemon: "Amoonguss", sharedBattles: 60 },
-                    { pokemon: "Flutter Mane", sharedBattles: 45 },
-                    { pokemon: "Ogerpon-Hearthflame", sharedBattles: 30 }
-                ]
-            });
-            setLoading(false);
-        }, 600); // 600ms de retraso simulado
-        */
-    }, [pokemonName]);
+        return () => controller.abort();
+    }, [pokemonName, format, minElo]);
 
     return (
         // Fondo oscuro semitransparente que cubre toda la pantalla
@@ -73,7 +60,7 @@ export default function PokemonDetailsModal({ pokemonName, onClose }: { pokemonN
                 {data && (
                     <>
                         <h2 className="text-3xl font-extrabold capitalize mb-6 text-gray-900 dark:text-white border-b pb-2 border-gray-200 dark:border-gray-700">
-                            {data.pokemon}
+                            <PokemonSprite name={data.pokemon}/>{data.pokemon}
                         </h2>
                         
                         <div className="grid grid-cols-3 gap-3 mb-6">

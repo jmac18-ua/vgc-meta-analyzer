@@ -1,0 +1,413 @@
+"""Piloto de entrenamiento por imitación para un reglamento de Champions (VGC_FORMAT), corto y reproducible.
+
+    VGC_FORMAT=gen9championsvgc2026regmc python -m vgc_ai.train.pilot --real datos.jsonl --manifest datos.jsonl.split.json --games 0
+
+Datos
+- Simuladas: partidas del agente heurístico (estados con ruido ε, etiqueta = acción del heurístico, como train/bc.py).
+  Entrenamiento y evaluación son partidas distintas: semillas independientes (`--seed` y `--seed + 50000`).
+- Reales: `vgc-replay/1` de A convertidas con data/replays.py. Se dividen por serie (`splitGroup`): todas las
+  partidas de una serie BO3 caen del mismo lado. Las acciones desconocidas (-1) no cuentan en la pérdida.
+
+Medidas: precisión top-1 por hueco y de líderes, NLL, elecciones rechazadas por Showdown, memoria, latencia por
+decisión y partidas contra el heurístico con lados alternados. Escribe solo en `--out` (por defecto
+checkpoints/pilot-<formato>-<fecha>); no toca models/ ni ningún modelo existente.
+
+Coordinación con A (docs/datos-v1.md): no arranca si existe data/.import (importador en marcha) y reserva
+data/.training mientras dura; la reserva se retira al terminar, también si falla.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import os
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from .. import config
+from ..agents.heuristic import HeuristicAgent
+from ..data import replays
+from ..data.validation import read_pool
+from ..memory import peak_mb, rss_mb
+from ..sim.actions import N_ACT
+from ..sim.battle import Battle, Bridge
+from ..sim.obs import encode
+from ..agents.mcts import MCTSAgent
+from ..dist.serde import pack_masks
+from ..sim.actions import random_action
+from .model import NEG, PolicyValueNet, cond_mask_b
+from .neural_agent import NeuralAgent
+
+log = logging.getLogger("pilot")
+KIND = {"preview": 0, "move": 1, "switch": 2}
+
+
+@contextmanager
+def reservation(root: Path):
+    busy, mine = root / "data" / ".import", root / "data" / ".training"
+    if busy.exists():
+        raise SystemExit(f"El importador de A está en marcha ({busy}). Espera a que termine.")
+    if mine.exists():
+        raise SystemExit(f"Ya hay un entrenamiento reservado ({mine}).")
+    mine.mkdir(parents=True)
+    if busy.exists():
+        mine.rmdir()
+        raise SystemExit("El importador arrancó durante la reserva")
+    (mine / "owner.json").write_text(json.dumps({"by": "pilot", "task": "pilot", "pid": os.getpid(), "since": time.time(),
+                                                 "format": config.DEFAULT_FORMAT}), encoding="utf8")
+    try:
+        yield
+    finally:
+        for f in mine.iterdir():
+            f.unlink()
+        mine.rmdir()
+
+
+# ---- datos ---------------------------------------------------------------------
+def collect(pool: list[str], n_games: int, seed: int, eps: float, teacher: str = "heuristic", iterations: int = 200):
+    """Partidas del profesor contra sí mismo; estados con ruido ε, etiqueta = acción del profesor (como bc._collect).
+
+    `mcts`: la búsqueda decide los turnos (iteraciones fijas: reproducible y sin depender del reloj); la selección
+    de equipo y los cambios obligados los decide su heurística."""
+    rng = np.random.default_rng(seed)
+    bridge = Bridge()
+    make = HeuristicAgent
+    if teacher == "mcts":
+        from ..data.store import Store
+        store = Store(read_only=True)
+        make = lambda k: MCTSAgent(k, iterations=iterations, store=store)
+    experts = {"p1": make(seed), "p2": make(seed + 1)}
+    rows = []
+    for g in range(n_games):
+        bt = Battle(bridge, pool[rng.integers(len(pool))], pool[rng.integers(len(pool))], seed=[seed, g, 1, 2])
+        traj = {"p1": [], "p2": []}
+        k = 0
+        while not bt.ended and k < 120:
+            acts = {}
+            for s, m in bt.pending().items():
+                obs, masks = encode(bt.tr[s])
+                label = experts[s].act(bt.tr[s], obs, masks)
+                lab = list(label) + [0, 0] if masks["kind"] != "preview" else list(label)
+                traj[s].append([obs.astype(np.float16), pack_masks(masks), KIND[masks["kind"]], np.array(lab[:4], np.int16), 0.0])
+                acts[s] = random_action(masks, rng) if rng.random() < eps else label
+            bt.submit(acts)
+            k += 1
+        for s in ("p1", "p2"):
+            z = 1.0 if bt.winner == s else -1.0 if bt.winner else 0.0
+            n = len(traj[s])
+            for i, r in enumerate(traj[s]):
+                r[4] = z * 0.97 ** (n - 1 - i)
+            rows += traj[s]
+        bt.close()
+    bridge.close()
+    return rows
+
+
+def from_sim(rows) -> dict:
+    cols = list(zip(*rows))
+    mask = np.stack(cols[1]).astype(np.float32)
+    return {"obs": np.stack(cols[0]).astype(np.float32), "ma": mask[:, :N_ACT], "mb": mask[:, N_ACT:2 * N_ACT],
+            "ctx": mask[:, 2 * N_ACT:2 * N_ACT + 1], "pick": mask[:, -6:], "kind": np.array(cols[2], np.int64),
+            "act": np.stack(cols[3]).astype(np.int64), "ret": np.array(cols[4], np.float32)}
+
+
+def from_decisions(ds) -> dict:
+    z35, z1, z6 = np.zeros(N_ACT, np.float32), np.zeros(1, np.float32), np.zeros(6, np.float32)
+    return {"obs": np.stack([d.obs for d in ds]).astype(np.float32),
+            "ma": np.stack([d.masks.get("a", z35) for d in ds]).astype(np.float32),
+            "mb": np.stack([d.masks.get("b", z35) for d in ds]).astype(np.float32),
+            "ctx": np.stack([d.masks.get("ctx", z1) for d in ds]).astype(np.float32),
+            "pick": np.stack([d.masks.get("pick", z6) for d in ds]).astype(np.float32),
+            "kind": np.array([KIND[d.kind] for d in ds], np.int64),
+            "act": np.array([(d.label + [-1] * 4)[:4] if d.kind == "preview" else d.label + [-1, -1] for d in ds], np.int64),
+            "ret": np.array([d.result for d in ds], np.float32)}
+
+
+def cat(parts: list[dict]) -> dict:
+    parts = [p for p in parts if p and len(p["obs"])]
+    return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]} if parts else {}
+
+
+def tensors(d: dict) -> dict:
+    return {k: torch.from_numpy(v) for k, v in d.items()}
+
+
+def mixture(sim, real, weight):
+    """Normalize each source by supervised actions for policy and by rows for value."""
+    parts = [sim, real] if real else [sim]
+    shares = (1 - weight, weight) if real else (1.,)
+    total = sum(len(p["act"]) for p in parts)
+    stats = []
+    weighted = []
+    for part, share in zip(parts, shares):
+        labels = part["act"]
+        counts = np.where(part["kind"] == 0, np.cumprod(labels >= 0, axis=1).sum(axis=1),
+                          (labels[:, 0] >= 0) * (1 + (labels[:, 1] >= 0)))
+        actions, rows = int(counts.sum()), len(labels)
+        if not actions:
+            raise ValueError("Fuente sin etiquetas de política")
+        weighted.append(dict(part, policy_w=np.full(rows, share * total / actions, np.float32),
+                             value_w=np.full(rows, share * total / rows, np.float32)))
+        stats.append(dict(rows=rows, actions=actions, weight=share))
+    return tensors(cat(weighted)), stats
+
+
+def real_split(file, manifest_path):
+    from ..data.partitions import checked_records, digest
+    plan = json.loads(Path(manifest_path).read_text("utf8"))
+    sets = {"train": [], "validation": []}
+    modes = {k: {} for k in sets}
+    for split, record in checked_records(file, plan):
+        if split in sets:
+            usable = [d for d in replays.convert(record) if d.usable]
+            mode = record.get("mode", "unknown")
+            modes[split][mode] = modes[split].get(mode, 0) + len(usable)
+            sets[split].extend(usable)
+    if not all(sets.values()):
+        raise ValueError("Se necesitan decisiones de entrenamiento y validación")
+    info = {"manifest": digest(plan), "partidas": len(plan["rooms"]),
+            "decisiones_train": len(sets["train"]), "decisiones_validacion": len(sets["validation"]), "modes": modes}
+    return sets["train"], sets["validation"], info
+
+
+# ---- pérdida con etiquetas parciales ----------------------------------------------
+def partial(net: PolicyValueNet, b: dict):
+    """log-verosimilitud de las partes conocidas (-1 = desconocida), aciertos top-1 y valor."""
+    tokens, g, v = net.trunk(b["obs"])
+    kind, act = b["kind"], b["act"]
+    lp = torch.zeros(len(kind))
+    n = torch.zeros(len(kind))
+    hits = {"a": [0, 0], "b": [0, 0], "a_con_opciones": [0, 0], "b_con_opciones": [0, 0], "lideres": [0, 0]}
+    a = act[:, 0]
+    ka = (kind > 0) & (a >= 0)
+    la = F.log_softmax(net.logits_a(tokens, g).masked_fill(b["ma"] < 0.5, NEG), -1)
+    lp += la.gather(1, a.clamp(min=0)[:, None])[:, 0] * ka
+    n += ka
+    hits["a"] = [int(((la.argmax(-1) == a) & ka).sum()), int(ka.sum())]
+    ca = ka & ((b["ma"] > 0.5).sum(-1) > 1)          # con más de una opción legal
+    hits["a_con_opciones"] = [int(((la.argmax(-1) == a) & ca).sum()), int(ca.sum())]
+    bb = act[:, 1]
+    kb = ka & (bb >= 0)
+    lb = F.log_softmax(net.logits_b(tokens, g, a.clamp(min=0)).masked_fill(cond_mask_b(b["mb"], a.clamp(min=0), b["ctx"]) < 0.5, NEG), -1)
+    lp += lb.gather(1, bb.clamp(min=0)[:, None])[:, 0] * kb
+    n += kb
+    hits["b"] = [int(((lb.argmax(-1) == bb) & kb).sum()), int(kb.sum())]
+    cb = kb & ((cond_mask_b(b["mb"], a.clamp(min=0), b["ctx"]) > 0.5).sum(-1) > 1)
+    hits["b_con_opciones"] = [int(((lb.argmax(-1) == bb) & cb).sum()), int(cb.sum())]
+    pl = net.logits_pick(tokens, g)
+    avail = b["pick"].clone()
+    known = kind == 0
+    greedy = []
+    for i in range(4):
+        k = known & (act[:, i] >= 0)
+        p = torch.where(k, act[:, i], torch.zeros_like(act[:, i]))     # las filas de turno llevan índices de acción aquí
+        lq = F.log_softmax(pl.masked_fill(avail < 0.5, NEG), -1)
+        lp += lq.gather(1, p.clamp(min=0)[:, None])[:, 0] * k
+        n += k
+        if i < 2:
+            greedy.append(lq.argmax(-1))
+        avail = torch.where(k[:, None], avail.scatter(1, p.clamp(min=0)[:, None], 0.0), avail)
+        known = k
+    if len(greedy) == 2:
+        lead_known = (kind == 0) & (act[:, 0] >= 0) & (act[:, 1] >= 0)
+        same = ((greedy[0] == act[:, 0]) & (greedy[1] == act[:, 1])) | ((greedy[0] == act[:, 1]) & (greedy[1] == act[:, 0]))
+        hits["lideres"] = [int((same & lead_known).sum()), int(lead_known.sum())]
+    return lp, n, v, hits
+
+
+def evaluate(net, d: dict) -> dict:
+    if not d:
+        return {}
+    net.eval()
+    with torch.no_grad():
+        hits = {}
+        logp, actions = 0., 0
+        for i in range(0, len(d["obs"]), 128):
+            lp, n, _, chunk = partial(net, {k: v[i:i+128] for k, v in d.items()})
+            logp += float(lp.sum())
+            actions += int(n.sum())
+            for key, (h, t) in chunk.items():
+                a, b = hits.get(key, (0, 0))
+                hits[key] = (a+h, b+t)
+    if not actions:
+        raise ValueError("Validación sin acciones")
+    return {"nll_por_accion": round(-logp / actions, 6),
+            **{f"precision_{k}": (round(h / t, 4) if t else None) for k, (h, t) in hits.items()},
+            "acciones": {k: t for k, (h, t) in hits.items()}}
+
+
+def train(net, d: dict, epochs: int, bs: int, lr: float, vf: float, seed: int, evals: dict) -> list[dict]:
+    torch.manual_seed(seed)
+    opt = torch.optim.Adam(net.parameters(), lr=lr)
+    n = len(d["obs"])
+    hist = []
+    for ep in range(epochs):
+        net.train()
+        perm = torch.randperm(n)
+        tot = 0.0
+        for i in range(0, n, bs):
+            idx = perm[i:i + bs]
+            b = {k: v[idx] for k, v in d.items()}
+            lp, cnt, v, _ = partial(net, b)
+            loss = -(lp * b["policy_w"]).mean() + vf * (((v - b["ret"]) ** 2) * b["value_w"]).mean()
+            opt.zero_grad(); loss.backward(); torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0); opt.step()
+            tot += loss.item() * len(idx)
+        row = {"epoca": ep + 1, "perdida_train": round(tot / n, 4), **{k: evaluate(net, e) for k, e in evals.items()}}
+        log.info(json.dumps(row, ensure_ascii=False))
+        hist.append(row)
+    net.eval()
+    return hist
+
+
+# ---- partidas contra el heurístico ---------------------------------------------------
+def versus(net, pool: list[str], games: int, seed: int) -> dict:
+    rng = np.random.default_rng(seed)
+    bridge = Bridge()
+    agent = NeuralAgent(net, deterministic=True, seed=seed)
+    wins = draws = rejected_nn = rejected_h = decisions = 0
+    lat = []
+    for g in range(games):
+        t1, t2 = pool[rng.integers(len(pool))], pool[rng.integers(len(pool))]
+        nn_side = "p1" if g % 2 == 0 else "p2"
+        bt = Battle(bridge, t1, t2, seed=[seed, g, 3, 4])
+        heur = HeuristicAgent(seed + g)
+        k = 0
+        while not bt.ended and k < 150:
+            acts = {}
+            for s, m in bt.pending().items():
+                obs, masks = encode(bt.tr[s])
+                if s == nn_side:
+                    t0 = time.perf_counter()
+                    acts[s] = agent.act(bt.tr[s], obs, masks)
+                    lat.append((time.perf_counter() - t0) * 1000)
+                    decisions += 1
+                else:
+                    acts[s] = heur.act(bt.tr[s], obs, masks)
+            bt.submit(acts)
+            k += 1
+        wins += bt.winner == nn_side
+        draws += bt.winner not in ("p1", "p2")
+        rejected_nn += bt.rejected[nn_side]
+        rejected_h += bt.rejected["p2" if nn_side == "p1" else "p1"]
+        bt.close()
+    bridge.close()
+    lat.sort()
+    score = (wins + 0.5 * draws) / max(games, 1)
+    se = (score * (1 - score) / max(games, 1)) ** 0.5
+    return {"partidas": games, "victorias": wins, "empates": draws, "puntuacion": round(score, 4),
+            "intervalo_95": [round(max(0.0, score - 1.96 * se), 3), round(min(1.0, score + 1.96 * se), 3)],
+            "rechazadas_red": rejected_nn, "rechazadas_heuristico": rejected_h, "decisiones_red": decisions,
+            "latencia_ms": {"mediana": round(lat[len(lat) // 2], 2), "p95": round(lat[int(len(lat) * 0.95)], 2)} if lat else None}
+
+
+def initialize_stage(net, path, fmt, teams, manifest):
+    """Solo pesos. Reinicia el optimizador y comprueba el reparto del piloto."""
+    path = Path(path)
+    report = json.loads(path.with_name("report.json").read_text("utf8"))
+    data = report["datos"]
+    if not manifest or data["reales"].get("manifest") != manifest or teams != data["equipos"]:
+        raise ValueError("Particiones incompatibles")
+    ck = torch.load(path, weights_only=True, map_location="cpu")
+    if ck["format"] != fmt or report["formato"] != fmt or ck["args"] != report["argumentos"]:
+        raise ValueError("Piloto incompatible con el informe o reglamento")
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    if report.get("sha256", sha) != sha:
+        raise ValueError("Hash del piloto incorrecto")
+    if "observation" in ck:
+        from ..serve.compat import fingerprint
+        if ck["observation"] != fingerprint():
+            raise ValueError("Vocabulario incompatible")
+    net.load_state_dict(ck["state"])
+    return sha
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--sim-train", type=int, default=200, help="partidas simuladas de entrenamiento")
+    ap.add_argument("--sim-eval", type=int, default=40, help="partidas simuladas de evaluación (otras semillas)")
+    ap.add_argument("--real", help="Una exportación acumulativa vgc-replay/1")
+    ap.add_argument("--manifest", help="Reparto congelado de esa exportación")
+    ap.add_argument("--real-weight", type=float, default=.5)
+    ap.add_argument("--threads", type=int, default=2)
+    ap.add_argument("--epochs", type=int, default=8)
+    ap.add_argument("--bs", type=int, default=256)
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--eps", type=float, default=0.15)
+    ap.add_argument("--games", type=int, default=0, help="solo tras la selección del modelo")
+    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--teacher", choices=("heuristic", "mcts"), default="heuristic", help="quién etiqueta las simuladas")
+    ap.add_argument("--iterations", type=int, default=200, help="iteraciones de MCTS por decisión (profesor)")
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--init", help="pilot.pt del que continuar con el mismo reparto")
+    a = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    fmt = config.DEFAULT_FORMAT
+    config.require_sim(fmt)
+    out = Path(a.out or config.ROOT / "checkpoints" / f"pilot-{fmt}-{time.strftime('%Y%m%d-%H%M')}")
+    if out.resolve().is_relative_to((config.ROOT / "models").resolve()):
+        raise SystemExit("El piloto no escribe en models/.")
+    with reservation(config.ROOT):
+        torch.manual_seed(a.seed)
+        if not 0 <= a.real_weight <= 1 or a.threads < 1:
+            raise ValueError("Peso o número de hilos no válido")
+        torch.set_num_threads(min(a.threads, os.cpu_count() or 1))
+        t0 = time.perf_counter()
+        pool_path = str(config.pool_path(fmt))
+        from ..data.partitions import bucket, digest
+        if bool(a.real) != bool(a.manifest):
+            raise ValueError("Usar --real y --manifest juntos")
+        if out.exists():
+            raise FileExistsError(out)
+        real_tr, real_ev, real_info = real_split(a.real, a.manifest) if a.real else ([], [], {})
+        pools = {name: [] for name in ("train", "validation", "test")}
+        for _, team in read_pool(pool_path):
+            pools[bucket(digest(sorted(team.split("]"))))].append(team)
+        if not all(pools.values()):
+            raise ValueError("Faltan equipos reservados")
+        teams = {k: [digest(t) for t in v] for k, v in pools.items()}
+        net = PolicyValueNet()
+        parent = initialize_stage(net, a.init, fmt, teams, real_info.get("manifest")) if a.init else None
+        sim_tr = from_sim(collect(pools["train"], a.sim_train, a.seed, a.eps, a.teacher, a.iterations))
+        # Mantener las mismas etiquetas de validación al cambiar de profesor.
+        sim_ev = from_sim(collect(pools["validation"], a.sim_eval, a.seed + 50000, a.eps))
+        t_data = time.perf_counter() - t0
+        train_d, source_info = mixture(sim_tr, from_decisions(real_tr) if real_tr else {}, a.real_weight)
+        evals = {"simuladas": tensors(sim_ev)}
+        if real_ev:
+            evals["reales"] = tensors(from_decisions(real_ev))
+        before = {k: evaluate(net, e) for k, e in evals.items()}
+        t1 = time.perf_counter()
+        hist = train(net, train_d, a.epochs, a.bs, a.lr, 0.5, a.seed, evals)
+        t_train = time.perf_counter() - t1
+        rss_after_train = rss_mb()
+        t2 = time.perf_counter()
+        vs = versus(net, pools["test"], a.games, a.seed + 90000) if a.games else None
+        t_vs = time.perf_counter() - t2
+        out.mkdir(parents=True, exist_ok=False)
+        from ..serve.compat import fingerprint
+        torch.save({"state": net.state_dict(), "format": fmt, "version": f"pilot-{fmt}", "args": vars(a),
+                    "observation": fingerprint()}, out / "pilot.pt")
+        report = {
+            "formato": fmt, "semilla": a.seed, "argumentos": vars(a),
+            "sha256": hashlib.sha256((out / "pilot.pt").read_bytes()).hexdigest(),
+            "parent_sha256": parent, "validation_teacher": "heuristic",
+            "datos": {"equipos": teams, "simuladas_train_decisiones": int(len(sim_tr["obs"])), "simuladas_eval_decisiones": int(len(sim_ev["obs"])),
+                      "reales": real_info, "fuentes_sim_real": source_info, "train_total": int(len(train_d["obs"]))},
+            "antes": before, "historia": hist, "final": hist[-1] if hist else None, "contra_heuristico": vs,
+            "parametros": sum(p.numel() for p in net.parameters()),
+            "recursos": {"memoria_pico_mb": peak_mb(), "memoria_tras_entrenar_mb": rss_after_train,
+                         "segundos": {"datos": round(t_data, 1), "entrenamiento": round(t_train, 1), "partidas": round(t_vs, 1),
+                                      "total": round(time.perf_counter() - t0, 1)}},
+            "salida": str(out)}
+        (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf8")
+        print(json.dumps(report, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

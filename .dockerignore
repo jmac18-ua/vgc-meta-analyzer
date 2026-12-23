@@ -1,0 +1,15 @@
+.venv
+node_modules
+vgc-frontend
+.git
+data
+runs
+checkpoints
+models
+.localstack
+__pycache__
+sim/vendor
+Notas.txt
+VGC.docx
+.env*
+.aws

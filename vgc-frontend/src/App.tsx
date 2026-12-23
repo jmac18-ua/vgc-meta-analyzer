@@ -1,3 +1,4 @@
+import PokemonSprite from './PokemonSprite'
 import { useEffect, useState } from 'react';
 import Teams from './Teams';
 import PokemonDetailsModal from './PokemonDetailsModal';
@@ -7,11 +8,13 @@ interface PokemonStat {
   appearances: number;
   usage: string;
   winRate: string;
-  avgElo?: number;
+  avgElo?: number | null;
 }
 
 function App() {
   const [stats, setStats] = useState<PokemonStat[]>([]);
+  const [regulation, setRegulation] = useState("")
+  const [failed, setFailed] = useState(false)
   const [totalBattles, setTotalBattles] = useState(0);
   const [currentView, setCurrentView] = useState<'stats' | 'teams'>('stats');
   const [loading, setLoading] = useState(false);
@@ -44,15 +47,23 @@ function App() {
   useEffect(() => {
     if (currentView !== 'stats') return;
 
+    const controller = new AbortController();
     setLoading(true);
-    fetch(`http://localhost:3000/api/stats?format=${format}&minElo=${minElo}`)
-      .then((response) => response.json())
-      .then((data) => {
-        setStats(data.leaderboard || []);
-        setTotalBattles(data.totalBattles || 0);
+    setFailed(false);
+    fetch(`http://localhost:3000/api/stats?format=${format}&minElo=${minElo}`, {signal: controller.signal})
+      .then((response) => {
+        if (!response.ok) throw new Error("Error de la API");
+        return response.json();
       })
-      .catch((error) => console.error('Error conectando a la API:', error))
-      .finally(() => setLoading(false));
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setRegulation(data.format);
+        setStats(data.leaderboard || []);
+        setTotalBattles(data.filteredBattles || 0);
+      })
+      .catch(() => { if (!controller.signal.aborted) {setFailed(true); setTotalBattles(0); setStats([]);} })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
   }, [format, minElo, currentView]);
 
   return (
@@ -65,8 +76,9 @@ function App() {
             <h1 className="text-4xl font-extrabold tracking-tight mb-2">
               VGC Analytics <span className="text-blue-600 dark:text-blue-400">Pro</span>
             </h1>
+            <a className="text-blue-500" href="?showdown">Ver metajuego local de Showdown →</a>
             <p className="text-slate-500 dark:text-slate-400 text-lg">
-              Analizando el metagame. Batallas totales: <strong className="text-slate-800 dark:text-slate-200">{totalBattles}</strong>
+              {currentView === 'stats' && !loading && !failed && <>{regulation} · Partidas filtradas <strong className="text-slate-800 dark:text-slate-200">{totalBattles}</strong></>}
             </p>
           </div>
           
@@ -123,7 +135,7 @@ function App() {
                     onChange={(e) => setFormat(e.target.value as 'all' | 'bo3')}
                     className="p-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg dark:text-white cursor-pointer"
                   >
-                    <option value="all">Todos los formatos</option>
+                    <option value="all">Todas las modalidades</option>
                     <option value="bo3">Solo Bo3 (Oficial)</option>
                   </select>
 
@@ -154,7 +166,7 @@ function App() {
               {/* mostramos la tabla o el estado de cargando*/}
               {loading ? (
                 <div className="p-12 text-center text-slate-500">Actualizando estadísticas meta...</div>
-              ) : stats.length === 0 ? (
+              ) : failed ? <p role="alert">No se pudieron cargar las estadísticas.</p> : stats.length === 0 ? (
                 <div className="p-12 text-center text-slate-500">No hay registros de Pokémon para estos filtros.</div>
               ) : (
                 <div className="overflow-x-auto">
@@ -165,7 +177,7 @@ function App() {
                         <th className="px-6 py-4 text-center">Apariciones</th>
                         <th className="px-6 py-4 text-center">% Uso</th>
                         <th className="px-6 py-4 text-center">Win Rate</th>
-                        <th className="px-6 py-4 text-center">Elo Medio</th>
+                        <th className="px-6 py-4 text-center">Elo medio de partida</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
@@ -175,7 +187,7 @@ function App() {
                         return (
                           <tr key={index} onClick={() => setSelectedPokemon(stat.pokemon)} className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
                             <td className="px-6 py-4 font-bold text-slate-800 dark:text-slate-200">
-                              {stat.pokemon}
+                              <PokemonSprite name={stat.pokemon}/>{stat.pokemon}
                             </td>
                             <td className="px-6 py-4 text-center text-slate-600 dark:text-slate-400">
                               {stat.appearances}
@@ -205,7 +217,7 @@ function App() {
               {/* vista de un pokemon específico*/}
               {selectedPokemon && (
                 <PokemonDetailsModal 
-                  pokemonName={selectedPokemon} 
+                  format={format} minElo={minElo} pokemonName={selectedPokemon}
                   onClose={() => setSelectedPokemon(null)} 
                 />
               )}
@@ -213,7 +225,7 @@ function App() {
 
           ) : (
             // vista de los equipos
-            <Teams />
+            <Teams format={format} setFormat={setFormat} minElo={minElo} setMinElo={setMinElo} />
           )}
         </main>
 

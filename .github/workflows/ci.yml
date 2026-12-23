@@ -1,0 +1,84 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  ai-documentation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Comprobar el registro de cambios de la IA
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            BASE=$(git merge-base "$BASE" "$HEAD_SHA")
+          fi
+          node scripts/check-ai-docs.cjs "$BASE" "$HEAD_SHA"
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm, cache-dependency-path: sim/package-lock.json}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.10", cache: pip}
+      - run: npm ci --prefix sim
+      - run: npm ci
+      - run: npm ci --prefix vgc-frontend && npm run build --prefix vgc-frontend
+      - name: Generate Reg. G and Champions M-A and M-C fixtures before Node tests
+        run: |
+          python -m pip install -e .
+          mkdir -p data/smogon
+          ma=data/smogon/gen9championsvgc2026regma-1760-2026-06.json
+          curl -fsSL --retry 3 --max-time 120 https://www.smogon.com/stats/2026-06/chaos/gen9championsvgc2026regma-1760.json -o "$ma"
+          echo "1614b2846c568c112a51047da6f4cf7f184068128815584517376afd2c5065ad  $ma" | sha256sum -c -
+          python -m vgc_ai.data.etl --file tests/fixtures/chaos.json --month 2026-10 --pool 200
+          python -m vgc_ai.data.etl --format gen9championsvgc2026regma --month 2026-06 --cutoff 1760 --file "$ma" --pool 200
+          node sim/install-showdown.cjs master-71f3f31
+          mc=data/smogon/gen9championsvgc2026regmc-1760-2026-11.json
+          curl -fsSL --retry 3 --max-time 120 https://www.smogon.com/stats/2026-11/chaos/gen9championsvgc2026regmc-1760.json -o "$mc"
+          echo "da1eda331a7d2638a6840114d70aea470d3e94380d5259f9df749ce7dd915783  $mc" | sha256sum -c -
+          python -m vgc_ai.data.etl --format gen9championsvgc2026regmc --month 2026-11 --cutoff 1760 --file "$mc" --pool 200
+          node -e "for(const f of ['data/pool.json','data/pools/gen9championsvgc2026regma.json','data/pools/gen9championsvgc2026regmc.json']) require('node:assert').equal(require('./'+f).teams.length,200)"
+          node scripts/sprite-ids.cjs
+          git diff --exit-code -- vgc-frontend/src/sprite-ids.json
+          npm test
+          node vgc-frontend/build-panel.cjs
+          node tests/meta/panel.cjs
+      - name: Check panel navigation and themes
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+          node tests/meta/browser.cjs
+      - run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -e ".[serve,cluster,dev]" fakeredis pyyaml
+      - name: Unit + integration tests (Action Masking, codificación de estado, simulador, bus, ONNX)
+        run: pytest -q
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    strategy:
+      matrix: {target: [worker, learner, server, meta-api, etl]}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with: {context: ., file: deploy/Dockerfile, target: "${{ matrix.target }}", push: false, cache-from: type=gha, cache-to: "type=gha,mode=max"}
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: docker
+    permissions: {packages: write, contents: read}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+      - uses: docker/setup-buildx-action@v3
+      - run: |
+          for t in worker learner server meta-api etl; do
+            docker buildx build -f deploy/Dockerfile --target $t -t ghcr.io/${{ github.repository }}/vgc-$t:${{ github.sha }} -t ghcr.io/${{ github.repository }}/vgc-$t:latest --push .
+          done

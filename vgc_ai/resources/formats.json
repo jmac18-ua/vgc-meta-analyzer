@@ -1,0 +1,101 @@
+{
+  "showdownUrl": "wss://sim3.psim.us/showdown/websocket",
+  "default": "gen9vgc2024regg",
+  "cutoff": 1760,
+  "simulators": {
+    "default": "0.11.11",
+    "installs": {
+      "0.11.11": {
+        "path": "sim/node_modules/pokemon-showdown",
+        "source": "npm pokemon-showdown@0.11.11 (sim/package-lock.json)"
+      },
+      "master-71f3f31": {
+        "path": "sim/vendor/pokemon-showdown-71f3f31",
+        "commit": "71f3f3178ae50583272f9686a29c6c3a877f3e6f",
+        "source": "https://codeload.github.com/smogon/pokemon-showdown/tar.gz/71f3f3178ae50583272f9686a29c6c3a877f3e6f",
+        "sha256": "c66fa55a597fcbd74224d513658e421663ce06881e4ca913709cb135830acb44",
+        "fetched": "2026-12-17"
+      }
+    }
+  },
+  "formats": {
+    "gen9vgc2024regg": {
+      "label": "Reg. G",
+      "ai": true,
+      "build": true,
+      "practice": true,
+      "pool": "data/pool.json",
+      "mechanics": {
+        "tera": true,
+        "mega": false,
+        "statPoints": false,
+        "teamSize": 6
+      },
+      "rooms": [
+        "gen9vgc2024regg"
+      ]
+    },
+    "gen9championsvgc2026regma": {
+      "label": "Champions Reg. M-A",
+      "ai": false,
+      "build": true,
+      "practice": true,
+      "pool": "data/pools/gen9championsvgc2026regma.json",
+      "stats": {
+        "month": "2026-06",
+        "cutoff": 1760
+      },
+      "mechanics": {
+        "tera": false,
+        "mega": true,
+        "statPoints": true,
+        "teamSize": 6
+      },
+      "rooms": [
+        "gen9championsvgc2026regma",
+        "gen9championsvgc2026regmabo3"
+      ]
+    },
+    "gen9championsvgc2026regmc": {
+      "label": "Champions Reg. M-C",
+      "ai": true,
+      "practiceModel": "mc2-r35-20261218",
+      "build": true,
+      "practice": true,
+      "mechanics": {
+        "tera": false,
+        "mega": true,
+        "statPoints": true,
+        "teamSize": 6
+      },
+      "rooms": [
+        "gen9championsvgc2026regmc",
+        "gen9championsvgc2026regmcbo3"
+      ],
+      "sim": "master-71f3f31",
+      "pool": "data/pools/gen9championsvgc2026regmc.json",
+      "stats": {
+        "month": "2026-11",
+        "cutoff": 1760
+      },
+      "train": true
+    },
+    "gen9championsvgc2026regmd": {
+      "label": "Champions Reg. M-D",
+      "ai": false,
+      "build": false,
+      "practice": false,
+      "mechanics": {
+        "tera": false,
+        "mega": true,
+        "statPoints": true,
+        "teamSize": 6
+      },
+      "rooms": [
+        "gen9championsvgc2026regmd",
+        "gen9championsvgc2026regmdbo3"
+      ],
+      "sim": "master-71f3f31"
+    }
+  }
+}

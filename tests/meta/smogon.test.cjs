@@ -1,0 +1,22 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {join}=require('node:path');
+const {DatabaseSync}=require('node:sqlite');
+const {smogon}=require('../../dist/src/smogon');
+test('Smogon separates formats, months and cutoffs',t=>{
+  const dir=fs.mkdtempSync(join(require('node:os').tmpdir(),'vgc-ref-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,'refs.db');
+  assert.deepEqual(smogon('f',file),[]);
+  const db=new DatabaseSync(file);
+  db.exec(`CREATE TABLE snapshots(id,format,month,cutoff,battles);
+    CREATE TABLE pokemon_usage(snapshot_id,species,usage);
+    INSERT INTO snapshots VALUES(1,'f','2026-10',1500,100),(2,'f','2026-10',1760,50),(3,'g','2026-11',1500,10);
+    INSERT INTO pokemon_usage VALUES(1,'a',0.1),(2,'a',0.2),(2,'b',0.3),(3,'c',1)`);
+  db.close();
+  const refs=smogon('f',file);
+  assert.deepEqual(refs.map(x=>x.cutoff),[1760,1500]);
+  assert.deepEqual(refs[0].rows.map(x=>x.species),['b','a']);
+  assert.deepEqual(smogon('unknown',file),[]);
+});

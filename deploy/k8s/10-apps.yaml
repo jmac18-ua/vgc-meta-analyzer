@@ -1,0 +1,95 @@
+# Sustituye REGISTRY por tu registro (el CI publica ghcr.io/<repo>/vgc-<target>:latest).
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker, namespace: vgc}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: worker}}
+  template:
+    metadata:
+      labels: {app: worker}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9100"}
+    spec:
+      containers:
+        - name: worker
+          image: REGISTRY/vgc-worker:latest
+          envFrom: [{configMapRef: {name: vgc-env}}, {secretRef: {name: vgc-secrets}}]
+          env: [{name: METRICS_PORT, value: "9100"}]
+          resources: {requests: {cpu: 500m, memory: 256Mi}, limits: {cpu: "1", memory: 512Mi}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: pool-data}}]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: worker, namespace: vgc}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: worker}
+  minReplicas: 2
+  maxReplicas: 32
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 80}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: pool-data, namespace: vgc}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: learner, namespace: vgc}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: learner}}
+  template:
+    metadata:
+      labels: {app: learner}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9101"}
+    spec:
+      containers:
+        - name: learner
+          image: REGISTRY/vgc-learner:latest
+          envFrom: [{configMapRef: {name: vgc-env}}, {secretRef: {name: vgc-secrets}}]
+          env: [{name: METRICS_PORT, value: "9101"}]
+          resources: {requests: {cpu: "1", memory: 1Gi}, limits: {cpu: "4", memory: 3Gi}}   # añadir nvidia.com/gpu: 1 si hay GPU
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: etl, namespace: vgc}
+spec:
+  schedule: "0 6 2 * *"       # los volcados mensuales de Smogon aparecen el día 1-2
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: etl
+              image: REGISTRY/vgc-etl:latest
+              command: ["python", "-m", "vgc_ai.data.etl"]
+              envFrom: [{configMapRef: {name: vgc-env}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: server, namespace: vgc}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: server}}
+  template:
+    metadata:
+      labels: {app: server}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8001"}
+    spec:
+      containers:
+        - name: server
+          image: REGISTRY/vgc-server:latest
+          envFrom: [{configMapRef: {name: vgc-env}}]
+          ports: [{containerPort: 8001}]
+          readinessProbe: {httpGet: {path: /health, port: 8001}}
+          resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 512Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: server, namespace: vgc}
+spec: {selector: {app: server}, ports: [{port: 8001}]}

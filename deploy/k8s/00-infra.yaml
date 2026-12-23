@@ -1,0 +1,95 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: vgc}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: vgc-env, namespace: vgc}
+data:
+  REDIS_URL: redis://redis:6379/0
+  DATABASE_URL: postgresql://vgc:vgc@postgres:5432/vgc
+  S3_ENDPOINT: http://minio:9000
+  S3_BUCKET: vgc-checkpoints
+  AWS_DEFAULT_REGION: us-east-1
+  VGC_POOL: /data/pool.json
+  OMP_NUM_THREADS: "1"
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: vgc-secrets, namespace: vgc}
+stringData: {AWS_ACCESS_KEY_ID: minio, AWS_SECRET_ACCESS_KEY: minio12345, POSTGRES_PASSWORD: vgc}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis, namespace: vgc}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: redis}}
+  template:
+    metadata: {labels: {app: redis}}
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          args: ["--maxmemory", "512mb", "--maxmemory-policy", "noeviction", "--save", ""]
+          ports: [{containerPort: 6379}]
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 640Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis, namespace: vgc}
+spec: {selector: {app: redis}, ports: [{port: 6379}]}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: postgres, namespace: vgc}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - {name: POSTGRES_USER, value: vgc}
+            - {name: POSTGRES_DB, value: vgc}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: vgc-secrets, key: POSTGRES_PASSWORD}}}
+          ports: [{containerPort: 5432}]
+          volumeMounts: [{name: pg, mountPath: /var/lib/postgresql/data}]
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
+  volumeClaimTemplates:
+    - metadata: {name: pg}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 2Gi}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: vgc}
+spec: {selector: {app: postgres}, ports: [{port: 5432}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: minio, namespace: vgc}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: minio}}
+  template:
+    metadata: {labels: {app: minio}}
+    spec:
+      containers:
+        - name: minio
+          image: minio/minio
+          args: ["server", "/data"]
+          env:
+            - {name: MINIO_ROOT_USER, valueFrom: {secretKeyRef: {name: vgc-secrets, key: AWS_ACCESS_KEY_ID}}}
+            - {name: MINIO_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: vgc-secrets, key: AWS_SECRET_ACCESS_KEY}}}
+          ports: [{containerPort: 9000}]
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: minio, namespace: vgc}
+spec: {selector: {app: minio}, ports: [{port: 9000}]}
