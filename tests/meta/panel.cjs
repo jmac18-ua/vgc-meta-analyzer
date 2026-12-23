@@ -15,7 +15,7 @@ async function verify(){
     else new History(file).close();
     const before=fs.readFileSync(file);
     server=spawn(process.execPath,['dist/src/api.js','--history'],{
-      env:{...process.env,VGC_HISTORY_DB:file,VGC_OWN_TEAMS:join(dir,'teams.json'),VGC_REVIEWS:join(dir,'reviews.json'),PORT:'0'},stdio:['ignore','pipe','inherit']});
+      env:{...process.env,VGC_HISTORY_DB:file,VGC_OWN_TEAMS:join(dir,'teams.json'),VGC_REVIEWS:join(dir,'reviews.json'),VGC_TEACHING:join(dir,'teaching.sqlite'),PORT:'0'},stdio:['ignore','pipe','inherit']});
     const url=await new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(Error('Panel timeout')),15000);
       server.stdout.on('data',data=>{

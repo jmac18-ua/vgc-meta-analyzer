@@ -5,6 +5,7 @@ import DamageCalc,{type CalcPreset} from './assistant/DamageCalc'
 import TeamChat,{type ChatPreset} from './assistant/TeamChat'
 import PracticeReview,{type ReviewPreset} from './assistant/PracticeReview'
 import Copilot,{type CopilotInfo} from './assistant/Copilot'
+import Teach,{type TeachPreset} from './assistant/Teach'
 import LivePanel from './assistant/LivePanel'
 
 type Team=[string,string]
@@ -14,7 +15,7 @@ type RivalInfo={agent:string,label:string,runtime?:string,decisions?:number,mode
 type Agent={id:string,label:string,available:boolean,reason?:string,runtime?:string,checked_ms?:number,rss_mb?:number}
 type Game={session:string,turn:number,step:number,preview:boolean,ended:boolean,winner:string,rival?:RivalInfo,
   mine:string[],foes:string[],options:string[][],log:string[],error:string,format?:string,stale?:boolean,review?:string,
-  rqid?:number|null,copilot?:CopilotInfo|null}
+  aiTurn?:number|null,marks?:number[],rqid?:number|null,copilot?:CopilotInfo|null}
 const ms=(n?:number|null)=>n==null?'—':n<10?n.toFixed(1).replace('.',',')+' ms':Math.round(n)+' ms'
 // Sesión de práctica guardada para recuperarla tras recargar (11b). El servidor la invalida al caducar.
 const SAVED='vgc-practice'
@@ -35,7 +36,8 @@ function exportSet(p:string[]){
     nature+' Nature',...moves.split(',').map(m=>'- '+m)].join('\n')
 }
 
-export default function Assistant({api,inspect}:{api:string,inspect:(name:string)=>void}){
+export default function Assistant({api,inspect,teaching=false,onTeach}:{api:string,inspect:(name:string)=>void,teaching?:boolean,onTeach?:()=>void}){
+  const [lesson,setLesson]=useState<TeachPreset>()
   const [pool,setPool]=useState<Team[]>([])
   const [style,setStyle]=useState('')
   const [core,setCore]=useState<string[]>([])
@@ -112,13 +114,28 @@ export default function Assistant({api,inspect}:{api:string,inspect:(name:string
     }catch(e){setError(e instanceof Error?e.message:'No se pudo conectar al simulador.')}
     finally{setBusy(false)}
   }
+  // Señalar un fallo no revela nada ni gasta el turno: la corrección se hace al terminar (34).
+  async function mark(turn:number,on:boolean){
+    if(!game) return
+    setError('')
+    try{
+      const response=await fetch(api+'/practice/mark',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:game.session,turn,on})})
+      const data=await response.json()
+      if(!response.ok) throw Error(data.failure)
+      setGame(g=>g && {...g,marks:data.marks})
+    }catch{setError('No se pudo marcar el turno. Puedes corregirlo igualmente al terminar la partida.')}
+  }
+  const correct=()=>{if(!game)return;setLesson({key:Date.now(),id:game.review});setRematch(game.session);setFinished(game.review||'');setGame(undefined);save();onTeach?.()}
+  const aiTurn=game?.aiTurn
+  const marked=aiTurn!=null && !!game?.marks?.includes(aiTurn)
   return <section className="sd-card sd-work">
-    {error && <p role="alert" className="sd-note">{error}</p>}
+    {error && (game || !teaching) && <p role="alert" className="sd-note">{error}</p>}
     {game ? <>
       <div className="sd-tools"><h2>{game.ended?(game.winner?'Victoria de '+game.winner:'Empate'):game.preview?'Elige cuatro Pokémon':'Turno '+game.turn}</h2>
       <div className="vgc-actions">
         {game.ended && <button className="sd-button" disabled={busy} onClick={()=>submit({rematch:true})}>Revancha con el mismo equipo</button>}
-        {game.ended && game.review && <button className="sd-link" onClick={()=>{setReview({key:Date.now(),id:game.review});setRematch(game.session);setGame(undefined);save()}}>Revisar esta partida</button>}
+        {game.ended && game.review && <button className={teaching?'sd-button':'sd-link'} onClick={correct}>Corregir a la IA</button>}
+        {game.ended && game.review && !teaching && <button className="sd-link" onClick={()=>{setReview({key:Date.now(),id:game.review});setRematch(game.session);setGame(undefined);save()}}>Revisar esta partida</button>}
         <button className={game.ended?'sd-link':'sd-button'} disabled={busy} onClick={()=>{if(game.ended){setRematch(game.session);setGame(undefined);save()}else submit({stop:true})}}>{game.ended?'Volver a equipos':'Abandonar práctica'}</button>
       </div></div>
       <h3>Rival · {game.rival?.label||'IA por reglas'}{game.format && game.format!==REGG?' · '+(formats.find(f=>f.id===game.format)?.label||game.format):''}</h3><p>{game.foes.join('  /  ')}</p>
@@ -140,8 +157,10 @@ export default function Assistant({api,inspect}:{api:string,inspect:(name:string
       </>}
       {game.error && <p role="alert" className="sd-note">{game.error}</p>}
       {!game.ended && <button className="sd-button" disabled={busy || (game.preview && picks.length!==4)} onClick={()=>submit({selection:picks,step:game.step})}>{game.preview?'Empezar combate':'Confirmar acciones'}</button>}
+      {!game.ended && aiTurn!=null && <p className="vgc-hint"><button className="sd-link" aria-pressed={marked} disabled={busy} onClick={()=>mark(aiTurn,!marked)}>
+        {marked?'✓ Fallo marcado':'Marcar fallo de la IA'} · {aiTurn?'turno '+aiTurn:'selección inicial'}</button>{marked?' · Podrás corregirlo al terminar.':''}</p>}
       <ol>{game.log.map((line,i)=><li key={i}>{line}</li>)}</ol>
-    </> : !draft && !library && !calc && !chat && !review && !live && <>
+    </> : !teaching && !draft && !library && !calc && !chat && !review && !live && <>
       {rematch && <p className="sd-note">¿Otra vez contra el mismo rival? <button className="sd-link" disabled={busy} onClick={()=>submit({session:rematch,rematch:true})}>Revancha con el mismo equipo</button>
         {finished && <> · <button className="sd-link" onClick={()=>setReview({key:Date.now(),id:finished})}>Revisar la partida</button></>}</p>}
       <h2>Crear equipo · {label}</h2>
@@ -178,6 +197,8 @@ export default function Assistant({api,inspect}:{api:string,inspect:(name:string
         <button className="sd-button" disabled={busy || neural==='checking'} onClick={()=>start(format===REGG?{index:pool.indexOf(team)}:{index:pool.indexOf(team),format})}>{busy?(rival==='neural'?'Cargando la red neuronal…':'Preparando…'):'Practicar con este equipo'}</button>
       </>}
     </>}
+    {teaching && <div hidden={!!game}><Teach api={api} preset={lesson} playing={busy||!!game} error={error} onPlay={action=>{setLesson(undefined);submit(action)}}/></div>}
+    <div hidden={teaching}>
     {draft && <div hidden={!!game}><TeamEditor api={api} draft={draft} busy={busy}
       onPractice={own=>start({own})} onClose={()=>setDraft(undefined)}/></div>}
     {review && !draft && <div hidden={!!game}><PracticeReview api={api} preset={review} onClose={()=>setReview(undefined)}/></div>}
@@ -187,7 +208,8 @@ export default function Assistant({api,inspect}:{api:string,inspect:(name:string
     {library && !draft && !calc && !chat && !review && <div hidden={!!game}><TeamLibrary api={api} busy={busy} onClose={()=>setLibrary(false)}
       onNew={()=>setDraft({key:Date.now()})} onOpen={(id,version)=>setDraft({key:Date.now(),own:{id,...(version===undefined?{}:{version})}})}
       onPractice={own=>start({own})}/></div>}
-    {live && !game && <LivePanel api={api} onClose={()=>setLive(false)}/>}
-    <footer>{live ? 'Copiloto en partidas reales de Showdown' : <button className="sd-link" onClick={()=>setLive(true)}>Copiloto en partidas reales de Showdown →</button>}</footer>
+    </div>
+    {live && !game && !teaching && <LivePanel api={api} onClose={()=>setLive(false)}/>}
+    {!teaching && <footer>{live ? 'Copiloto en partidas reales de Showdown' : <button className="sd-link" onClick={()=>setLive(true)}>Copiloto en partidas reales de Showdown →</button>}</footer>}
   </section>
 }

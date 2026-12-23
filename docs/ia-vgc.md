@@ -84,6 +84,7 @@ De las diez salas de prueba, solo cuatro series aportaron etiquetas. El 100 % de
 - El [heurístico](../vgc_ai/agents/heuristic.py) usa reglas y cálculos explícitos. Ofrece una referencia barata y genera ejemplos reproducibles.
 - La [búsqueda MCTS](../vgc_ai/agents/mcts.py) explora continuaciones con un modelo simplificado del combate y distintas hipótesis sobre el rival. Su coste y sus aproximaciones deben medirse. Puede actuar como rival o generar decisiones para enseñar a una red.
 - La **imitación** entrena la política para asignar probabilidad a las acciones conocidas. El [piloto](../vgc_ai/train/pilot.py) combina esa pérdida con el error cuadrático del valor estimado frente al resultado. Una decisión puede aportar información de valor aunque falte la primera acción necesaria para supervisar la segunda.
+- Las **correcciones del jugador** son imitación con otra fuente. Tras una práctica, el jugador indica qué debió hacer la red en una decisión concreta. [teach.py](../vgc_ai/data/teach.py) reconstruye lo que la red había visto hasta ese instante y usa la jugada corregida como etiqueta. Las jugadas propias del jugador pueden añadirse como ejemplos con menos peso.
 - El **autojuego con [PPO](../vgc_ai/train/ppo.py)** ajusta una política a partir de resultados obtenidos al jugar. Se exploró en Reg. G. El segundo piloto de M-C se entrenó por imitación. El ajuste posterior con MCTS como profesor sigue pendiente.
 
 ### Experimento que cambió la decisión
@@ -110,6 +111,22 @@ Se disputaron 800 partidas en cinco enfrentamientos. Cada cruce incluyó 20 pare
 | MCTS, 200 iteraciones | 27/160 | 16,9 % | 9,4–25,0 % |
 
 Con el mismo protocolo, la primera red ganó 11/160 contra el heurístico. La mejora emparejada fue de 18,75 puntos porcentuales. El 6/40 original corresponde a otra evaluación. Para tomar decisiones se usa la comparación emparejada. El heurístico se mantiene como rival predeterminado.
+
+### Enseñar con partidas propias
+
+1. Jugar desde **Enseñar a la IA** y marcar los turnos dudosos. Durante la partida no se revela nada de la IA.
+2. Al terminar, elegir la jugada correcta. El simulador rechaza las combinaciones ilegales.
+3. Exportar con `npm run teach:export`. Se crea un JSONL por reglamento con red en `data/teaching/`, excluido de Git.
+4. Entrenar con `--teach`. Para continuar una red existente hay que usar su misma exportación y su mismo reparto:
+
+```powershell
+$env:VGC_FORMAT = 'gen9championsvgc2026regmc'
+& $py -B -m vgc_ai.train.pilot --init "checkpoints/$run/pilot.pt" --real $file --manifest "$file.split.json" --real-weight 0.35 --teach $lecciones --teach-weight 0.1 --sim-train 200 --sim-eval 40 --epochs 2 --lr 0.0002 --bs 128 --out checkpoints/mc3-ensenada
+```
+
+5. Evaluar contra la versión anterior, el heurístico y MCTS antes de exportar a ONNX y cambiar el rival. Guardar una corrección no modifica la red que está jugando.
+
+El informe separa `correcciones_train` de `correcciones_reservadas`. La primera indica si la red memoriza lo enseñado y la segunda si lo aplica a otras parejas de equipos. Una corrección expresa el criterio del jugador, que también puede equivocarse. Por eso decide la evaluación en partidas y no el acierto sobre las correcciones.
 
 ## 6. Llevar la red a la aplicación
 
@@ -153,6 +170,16 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 - **Aprendizaje transferible** — Describir en qué otros problemas se aplicaría y bajo qué condiciones.
 
 ## Registro de cambios
+
+### 23/12/2026 · Tarea 34 · Enseñar a la IA con partidas propias
+
+- **Cambio y fundamento** — Hasta ahora las prácticas no servían para entrenar y solo se conservaban las 30 últimas. Se añaden un archivo permanente, marcas durante la partida, correcciones por decisión, exportación `vgc-teach/1` y la opción `--teach` del piloto. Se prefirió corregir decisiones concretas a imitar partidas completas porque señala directamente el fallo. No se entrena desde el panel, ya que una red nueva necesita evaluación antes de sustituir a la anterior.
+- **Pesos** — Dentro de la fuente, una corrección vale 1, una jugada confirmada 0,5 y una jugada propia 0,25. La cuota máxima es del 10 % y cada acción pesa como mucho diez acciones corrientes, para que pocas lecciones no dominen el ajuste. Las correcciones no entrenan el valor, porque el resultado de la partida corresponde a la jugada que se hizo. Son valores iniciales elegidos por criterio, sin comparación experimental.
+- **Particiones** — Una de cada cinco parejas de equipos se reserva por huella. Las revanchas quedan en la misma partición. Los equipos de práctica pueden coincidir con los de la colección simulada, así que la reserva mide generalización entre emparejamientos y no entre equipos nuevos.
+- **Verificación** — Pruebas de Node para vista de la IA, legalidad, archivo y API. Pruebas de Python en Reg. G y M-C con cuatro partidas de acciones aleatorias por reglamento, con todos los comandos traducidos y sin información posterior. Una partida real de M-C contra la red, corregida desde el panel, produjo 11 decisiones sin pérdidas. Un entrenamiento mínimo con 12 partidas simuladas, 3 épocas y esas 11 decisiones terminó en 6 segundos con 308 MB de pico. Solo comprueba el circuito.
+- **Pendiente** — No se ha entrenado ni publicado ninguna red con correcciones y no hay evidencia de que mejoren el juego. Tampoco se ha ejecutado `--init` junto con `--teach`. M-A permite guardar lecciones, pero no tiene red que entrenar.
+- **Decisión** — Adoptar la recogida de datos y mantener experimental el entrenamiento. Sin `--teach`, el piloto conserva su comportamiento.
+- **Aprendizaje transferible** — Cuando un experto corrige a un sistema, hay que guardar la situación tal como la veía el sistema, la acción propuesta y la original. El resultado observado no debe atribuirse a la alternativa que nunca se ejecutó.
 
 ### 18/12/2026 · Primera edición y segundo piloto M-C
 

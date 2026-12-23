@@ -14,6 +14,7 @@
     "data:resume": "node scripts/data-job.cjs resume",
     "data:coverage": "node scripts/dataset.cjs coverage",
     "data:export": "node scripts/dataset.cjs export",
+    "teach:export": "node scripts/teach-export.cjs",
     "data:games": "node scripts/dataset.cjs games",
     "panel": "npm run build && node vgc-frontend/build-panel.cjs && node dist/src/api.js --history",
     "capture:auto": "node --max-old-space-size=160 node_modules/typescript/bin/tsc && node --max-old-space-size=96 scripts/capture-control.cjs start",

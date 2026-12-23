@@ -5,7 +5,7 @@ const paths = [
   /^vgc_ai\/.*\.(py|json)$/,
   /^sim\/(?:[^/]+\.(?:js|cjs)|package(?:-lock)?\.json)$/,
   /^src\/(?:assistant|observations|public-log|ai\/.+)\.ts$/,
-  /^scripts\/(?:dataset|replays|check-tracker|smogon-sync)\.cjs$/,
+  /^scripts\/(?:dataset|replays|check-tracker|smogon-sync|teach-export)\.cjs$/,
   /^vgc-frontend\/src\/(?:Assistant|assistant\/.+)\.tsx?$/,
   /^models\/.*(?:manifest\.json|format\.txt)$/,
 ];

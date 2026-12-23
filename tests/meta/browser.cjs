@@ -126,7 +126,7 @@ async function check(){
   db.close();
   const before=fs.readFileSync(file);
   const server=spawn(process.execPath,['dist/src/api.js','--history'],{
-    env:{...process.env,VGC_HISTORY_DB:file,VGC_OWN_TEAMS:join(dir,'teams.json'),VGC_REVIEWS:join(dir,'reviews.json'),PORT:'0'},stdio:['ignore','pipe','inherit']});
+    env:{...process.env,VGC_HISTORY_DB:file,VGC_OWN_TEAMS:join(dir,'teams.json'),VGC_REVIEWS:join(dir,'reviews.json'),VGC_TEACHING:join(dir,'teaching.sqlite'),PORT:'0'},stdio:['ignore','pipe','inherit']});
   let browser;
   try {
     const url=await new Promise((resolve,reject)=>{

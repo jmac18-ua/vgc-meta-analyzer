@@ -138,6 +138,45 @@ def tensors(d: dict) -> dict:
     return {k: torch.from_numpy(v) for k, v in d.items()}
 
 
+TEACH_CAP = 10.0      # una acción enseñada pesa como mucho diez acciones corrientes
+
+
+def taught(rows) -> dict:
+    """Correcciones y jugadas del jugador (data/teach.py). Las corregidas no aportan valor: su resultado no se jugó."""
+    from ..data.teach import WEIGHT
+    if not rows:
+        return {}
+    return dict(from_decisions([d for d, _ in rows]), row_w=np.array([WEIGHT[s] for _, s in rows], np.float32),
+                value_ok=np.array([s != "fix" for _, s in rows], np.float32))
+
+
+def label_counts(part):
+    labels = part["act"]
+    return np.where(part["kind"] == 0, np.cumprod(labels >= 0, axis=1).sum(axis=1),
+                    (labels[:, 0] >= 0) * (1 + (labels[:, 1] >= 0)))
+
+
+def add_taught(base, stats, part, weight):
+    """Añade la fuente enseñada a una mezcla ya normalizada, con cuota `weight` limitada por TEACH_CAP."""
+    counts, others = label_counts(part), sum(s["actions"] for s in stats)
+    effective = float((counts * part["row_w"]).sum())
+    if not effective:
+        raise ValueError("Correcciones sin etiquetas de política")
+    share = min(weight, TEACH_CAP * effective / (TEACH_CAP * effective + others))
+    old, new = len(base["act"]), len(part["act"])
+    total = old + new
+    valued = float(part["value_ok"].sum())
+    # Sin filas con valor, el valor se aprende solo de las demás fuentes.
+    value_share = share if valued else 0.0
+    extra = dict({k: part[k] for k in base if k not in ("policy_w", "value_w")},
+                 policy_w=(share * total / effective * part["row_w"]).astype(np.float32),
+                 value_w=(value_share * total / max(valued, 1) * part["value_ok"]).astype(np.float32))
+    kept = {k: v.numpy() for k, v in base.items()}
+    kept["policy_w"] = kept["policy_w"] * np.float32((1 - share) * total / old)
+    kept["value_w"] = kept["value_w"] * np.float32((1 - value_share) * total / old)
+    return tensors(cat([kept, extra])), stats + [dict(rows=new, actions=int(counts.sum()), weight=round(share, 6), taught=True)]
+
+
 def mixture(sim, real, weight):
     """Normalize each source by supervised actions for policy and by rows for value."""
     parts = [sim, real] if real else [sim]
@@ -146,10 +185,8 @@ def mixture(sim, real, weight):
     stats = []
     weighted = []
     for part, share in zip(parts, shares):
-        labels = part["act"]
-        counts = np.where(part["kind"] == 0, np.cumprod(labels >= 0, axis=1).sum(axis=1),
-                          (labels[:, 0] >= 0) * (1 + (labels[:, 1] >= 0)))
-        actions, rows = int(counts.sum()), len(labels)
+        counts = label_counts(part)
+        actions, rows = int(counts.sum()), len(part["act"])
         if not actions:
             raise ValueError("Fuente sin etiquetas de política")
         weighted.append(dict(part, policy_w=np.full(rows, share * total / actions, np.float32),
@@ -334,6 +371,8 @@ def main():
     ap.add_argument("--real", help="Una exportación acumulativa vgc-replay/1")
     ap.add_argument("--manifest", help="Reparto congelado de esa exportación")
     ap.add_argument("--real-weight", type=float, default=.5)
+    ap.add_argument("--teach", help="Exportación vgc-teach/1 con correcciones y jugadas del jugador")
+    ap.add_argument("--teach-weight", type=float, default=.1, help="cuota máxima de esa fuente")
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--epochs", type=int, default=8)
     ap.add_argument("--bs", type=int, default=256)
@@ -354,7 +393,7 @@ def main():
         raise SystemExit("El piloto no escribe en models/.")
     with reservation(config.ROOT):
         torch.manual_seed(a.seed)
-        if not 0 <= a.real_weight <= 1 or a.threads < 1:
+        if not 0 <= a.real_weight <= 1 or not 0 < a.teach_weight < 1 or a.threads < 1:
             raise ValueError("Peso o número de hilos no válido")
         torch.set_num_threads(min(a.threads, os.cpu_count() or 1))
         t0 = time.perf_counter()
@@ -364,6 +403,10 @@ def main():
             raise ValueError("Usar --real y --manifest juntos")
         if out.exists():
             raise FileExistsError(out)
+        from ..data.teach import load as load_taught
+        lessons, teach_info = load_taught(a.teach) if a.teach else ({"train": [], "validation": []}, None)
+        if a.teach and not lessons["train"]:
+            raise ValueError("La exportación no contiene decisiones de entrenamiento")
         real_tr, real_ev, real_info = real_split(a.real, a.manifest) if a.real else ([], [], {})
         pools = {name: [] for name in ("train", "validation", "test")}
         for _, team in read_pool(pool_path):
@@ -378,7 +421,14 @@ def main():
         sim_ev = from_sim(collect(pools["validation"], a.sim_eval, a.seed + 50000, a.eps))
         t_data = time.perf_counter() - t0
         train_d, source_info = mixture(sim_tr, from_decisions(real_tr) if real_tr else {}, a.real_weight)
+        if lessons["train"]:
+            train_d, source_info = add_taught(train_d, source_info, taught(lessons["train"]), a.teach_weight)
         evals = {"simuladas": tensors(sim_ev)}
+        # Separadas para distinguir aprender la corrección de generalizarla a partidas reservadas.
+        for name, split in (("correcciones_train", "train"), ("correcciones_reservadas", "validation")):
+            rows = [r for r in lessons[split] if r[1] == "fix"]
+            if rows:
+                evals[name] = tensors(from_decisions([d for d, _ in rows]))
         if real_ev:
             evals["reales"] = tensors(from_decisions(real_ev))
         before = {k: evaluate(net, e) for k, e in evals.items()}
@@ -398,7 +448,7 @@ def main():
             "sha256": hashlib.sha256((out / "pilot.pt").read_bytes()).hexdigest(),
             "parent_sha256": parent, "validation_teacher": "heuristic",
             "datos": {"equipos": teams, "simuladas_train_decisiones": int(len(sim_tr["obs"])), "simuladas_eval_decisiones": int(len(sim_ev["obs"])),
-                      "reales": real_info, "fuentes_sim_real": source_info, "train_total": int(len(train_d["obs"]))},
+                      "reales": real_info, "ensenadas": teach_info, "fuentes_sim_real": source_info, "train_total": int(len(train_d["obs"]))},
             "antes": before, "historia": hist, "final": hist[-1] if hist else None, "contra_heuristico": vs,
             "parametros": sum(p.numel() for p in net.parameters()),
             "recursos": {"memoria_pico_mb": peak_mb(), "memoria_tras_entrenar_mb": rss_after_train,

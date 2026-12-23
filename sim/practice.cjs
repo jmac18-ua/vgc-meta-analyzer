@@ -33,6 +33,7 @@ class Game {
     this.preview = [];
     this.events = [];
     this.step = 0;
+    this.aiTurn = null;
     this.options = [];
     this.random = Math.random;
     this.agent = null;
@@ -133,7 +134,7 @@ class Game {
         if (target==='adjacentAllyOrSelf') targets.push(-1-i);
         for (const t of targets) {
           const foe=t>0 ? side.foe.active[t-1] : null;
-          const name=foe ? (side.id==='p1' ? (foe.illusion || foe).name : foe.name) : (t<0 ? side.active[-t-1].name : '');
+          const name=foe ? (foe.illusion || foe).name : (t<0 ? side.active[-t-1].name : '');
           const cmd='move '+(j+1)+(t?' '+t:'');
           const label=mv.move+(t?' → '+(t>0?'Rival ':'Aliado ')+name:'');
           let score=move.category==='Status' ? 22 : (move.basePower || 60)*(p.hasType(move.type)?1.5:1);
@@ -171,7 +172,7 @@ class Game {
     this.options=b.ended ? [] : this.choices(b.p1);
     const describe=p=>p ? p.name+' · '+Math.ceil(100*p.hp/p.maxhp)+'% '+(p.status||'')+(p.terastallized?' · Tera '+p.terastallized:'') : '—';
     return {format:this.format,turn:b.turn,step:this.step,preview:b.requestState==='teampreview',ended:b.ended,winner:b.winner,rival:this.rivalInfo(),
-      rqid:this.p1rqid,copilot:this.copilot ? this.copilot.view(this) : null,
+      rqid:this.p1rqid,aiTurn:this.aiTurn,copilot:this.copilot ? this.copilot.view(this) : null,
       mine:b.p1.pokemon.map(describe),foes:b.turn ? b.p2.active.map(foeView) : this.preview,
       options:this.options.map(list=>list.map(x=>x.label)),log:this.log.slice(-12),error,...extra};
   }
@@ -191,7 +192,9 @@ class Game {
 
   /** Aplica un comando de un lado y lo registra. Devuelve false si el simulador lo rechaza. */
   apply(side, cmd) {
+    const turn=this.battle.turn;
     if (!this.battle.choose(side, cmd)) return false;
+    if (side==='p2') this.aiTurn=turn;          // última jugada del rival, para señalarla (34)
     this.events.push([side, cmd]);
     if (side==='p1') this.step++;
     this.battle.sendUpdates();

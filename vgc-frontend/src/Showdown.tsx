@@ -129,6 +129,7 @@ export default function Showdown({dev=false}:{dev?:boolean}) {
   const [draft,setDraft] = useState('')
   const [dark,setDark]=useState(()=>localStorage.theme ? localStorage.theme==='dark' : matchMedia('(prefers-color-scheme: dark)').matches)
   const [ai,setAi]=useState(false)
+  const [teaching,setTeaching]=useState(false)
   const [loaded,setLoaded]=useState(false)
   const [selected,setSelected]=useState('')
   const [composition,setComposition]=useState({team:'',id:0})
@@ -155,16 +156,17 @@ export default function Showdown({dev=false}:{dev?:boolean}) {
       <div className="sd-brand"><span className="sd-logo"/>VGC <b>/</b> SHOWDOWN
         <button className="sd-theme" onClick={()=>{localStorage.theme=dark?'light':'dark';setDark(!dark)}}>{dark?'☀ Modo claro':'☾ Modo oscuro'}</button>
       </div>
-      <h1>{ai?'Asistente de IA':'Metajuego'}</h1>
+      <h1>{!ai?'Metajuego':teaching?'Enseñar a la IA':'Asistente de IA'}</h1>
       <nav className="sd-tabs">
         <button aria-pressed={!ai} onClick={()=>setAi(false)}>Metajuego</button>
-        <button aria-pressed={ai} onClick={()=>{setLoaded(true);setAi(true)}}>Asistente de IA</button>
+        <button aria-pressed={ai && !teaching} onClick={()=>{setLoaded(true);setAi(true);setTeaching(false)}}>Asistente de IA</button>
+        <button aria-pressed={ai && teaching} onClick={()=>{setLoaded(true);setAi(true);setTeaching(true)}}>Enseñar a la IA</button>
       </nav>
     </div></header>
     <div className="sd-wrap">
       {selected && <Profile api={api} name={selected} data={ai?undefined:data} close={()=>setSelected('')}
         openTeam={team=>{setComposition({team,id:composition.id+1});setSelected('')}}/>}
-      {loaded && <div hidden={!ai}><Assistant api={api} inspect={setSelected}/></div>}
+      {loaded && <div hidden={!ai}><Assistant api={api} inspect={setSelected} teaching={teaching} onTeach={()=>setTeaching(true)}/></div>}
       <div hidden={ai}>
       <form className="sd-card sd-filters" onSubmit={e=>{
         e.preventDefault()

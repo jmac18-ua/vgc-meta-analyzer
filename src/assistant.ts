@@ -9,6 +9,7 @@ import { dirname } from 'node:path';
 import { buildTool,calcTool,formats,simTool,TeamInputError,TeamStore,teamTool } from './ai/teams';
 import { DEFAULT_FORMAT,mechanics,pool,rule } from './ai/formats';
 import { ReviewStore,reviewTool,type PracticeRecord } from './ai/reviews';
+import { REASONS,TeachStore,teachTool } from './ai/teach';
 import { connectorScript } from './ai/connector';
 
 export function assistant(app:Express) {
@@ -102,15 +103,21 @@ export function assistant(app:Express) {
   let gone:{session:string,reason:string,review?:string}|undefined;
   // Revisión posterior (12): registro (semilla y comandos) y último estado visible de la práctica activa.
   const reviews=new ReviewStore();
+  // Enseñar a la IA (34): archivo sin límite de partidas y turnos señalados en la práctica activa.
+  const lessons=new TeachStore(()=>reviews.all());
+  const marks=new Set<number>();
   let record:PracticeRecord|undefined, seen:Record<string,unknown>|undefined, rivals:string[]=[];
   const species=(list:unknown)=>Array.isArray(list) ? list.map(x=>String(x).split(' · ')[0]!) : [];
   function archive(reason:string) {
     if(!record || !last) return undefined;
     try {
-      return reviews.save({format:last.format,reason,teams:last.teams,record,summary:{turns:Number(seen?.turn)||0,
+      const id=reviews.save({format:last.format,reason,teams:last.teams,record,summary:{turns:Number(seen?.turn)||0,
         winner:String(seen?.winner??''),ended:Boolean(seen?.ended),mine:species(seen?.mine),foes:rivals,rival:last.rival}});
+      const review=id ? reviews.get(id) : undefined;
+      try { if(review) lessons.save(review,marks); } catch(e) { console.error('No se pudo archivar la práctica para enseñar a la IA:',e); }
+      return id;
     } catch(e) { console.error('No se pudo guardar la práctica para revisarla:',e); return undefined; }
-    finally { record=undefined; }
+    finally { record=undefined; marks.clear(); }
   }
   function close(reason='') {
     clearTimeout(idle);
@@ -176,6 +183,15 @@ export function assistant(app:Express) {
       needMiB:Math.round(neuralNeedMiB(report.runtime)),
       reason:report.ok===true ? undefined : failed.map(c=>c.name+': '+c.detail).join('; ') || 'No se pudo comprobar el modelo.',
       runtime:report.runtime,checked_ms:report.wall_ms,rss_mb:report.rss_mb,checks:Array.isArray(report.checks) ? report.checks.length : 0}]);
+  });
+
+  // Señalar un fallo sin interrumpir la partida ni revelar nada: solo se guarda el turno (34).
+  app.post('/api/practice/mark',express.json({limit:'1kb'}),(req,res)=>{
+    const {session,turn,on}=req.body ?? {};
+    if(!child || session!==token) return res.status(410).json(lost(session));
+    if(!Number.isInteger(turn) || turn<0 || turn>Number(seen?.turn) || typeof on!=='boolean') return res.status(400).json({failure:'Turno inválido.'});
+    if(on) marks.add(turn); else marks.delete(turn);
+    return res.json({marks:[...marks]});
   });
 
   app.post('/api/practice',express.json({limit:'2kb'}),async(req,res)=>{
@@ -271,7 +287,7 @@ export function assistant(app:Express) {
         return res.json({...visible,session:current,rematch:true,...(review ? {review} : {})});
       }
       if(visible.failure) {close();return res.json({...visible,session:current});}
-      res.json({...visible,session:current});
+      res.json({...visible,session:current,marks:[...marks]});
       idle=setTimeout(()=>close('La partida caducó por inactividad. Puedes pedir la revancha.'),idleMs);
     } catch(e) {
       close('La partida se interrumpió por un error del simulador.');
@@ -314,6 +330,49 @@ export function assistant(app:Express) {
   });
   app.delete('/api/reviews/:id',(req,res)=>{
     try {res.json({removed:reviews.remove(req.params.id)});} catch(e) {teamFailure(res,e);}
+  });
+
+  // Enseñar a la IA (34). Solo prácticas ya cerradas: aquí sí se muestra el equipo de la IA.
+  const findGame=(id:string,res:Response)=>{
+    const game=lessons.game(id);
+    if(!game) res.status(404).json({failure:'La partida no está en el archivo.'});
+    return game;
+  };
+  app.get('/api/teach',(_req,res)=>{
+    try {res.json(lessons.list());} catch(e) {teamFailure(res,e);}
+  });
+  app.get('/api/teach/:id',async(req,res)=>{
+    try {
+      const game=findGame(req.params.id,res);
+      if(!game) return;
+      const meta=lessons.list().find(g=>g.id===req.params.id);
+      res.json({...meta,...await teachTool(game,{op:'timeline'}),lessons:lessons.lessons(req.params.id)});
+    } catch(e) {teamFailure(res,e);}
+  });
+  app.post('/api/teach/:id',reviewBody,(req,res)=>{
+    if(typeof req.body?.usePlayer!=='boolean') return res.sendStatus(400);
+    try {
+      if(!lessons.usePlayer(req.params.id,req.body.usePlayer)) return res.status(404).json({failure:'La partida no está en el archivo.'});
+      return res.json({usePlayer:req.body.usePlayer});
+    } catch(e) {return teamFailure(res,e);}
+  });
+  app.post('/api/teach/:id/lessons',reviewBody,async(req,res)=>{
+    if(!req.is('application/json') || !req.body) return res.sendStatus(400);
+    const {step,selection,reason='otro',note=''}=req.body;
+    if(!REASONS.includes(reason) || typeof note!=='string' || note.length>500) return res.status(400).json({failure:'Motivo o nota no válidos (hasta 500 caracteres).'});
+    try {
+      const game=findGame(req.params.id,res);
+      if(!game) return;
+      const out=await teachTool(game,{op:'check',step,selection}) as {step:number,turn:number,cmd:string,labels:string[],same:boolean};
+      lessons.teach(req.params.id,{step:out.step,turn:out.turn,cmd:out.cmd,labels:out.labels,verdict:out.same?'good':'fix',reason,note:note.trim()});
+      res.json(lessons.lessons(req.params.id));
+    } catch(e) {teamFailure(res,e);}
+  });
+  app.delete('/api/teach/:id/lessons/:step',(req,res)=>{
+    try {lessons.forget(req.params.id,Number(req.params.step));res.json(lessons.lessons(req.params.id));} catch(e) {teamFailure(res,e);}
+  });
+  app.delete('/api/teach/:id',(req,res)=>{
+    try {res.json({removed:lessons.remove(req.params.id)});} catch(e) {teamFailure(res,e);}
   });
 
   // Copiloto en directo (13, 15). El conector del navegador del jugador envía sus salas de combate con su petición

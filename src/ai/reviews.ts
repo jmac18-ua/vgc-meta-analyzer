@@ -37,6 +37,7 @@ export class ReviewStore {
   list() {
     return this.read().reviews.map(({ teams: _t, record: _r, ...rest }) => rest).sort((a, b) => b.saved.localeCompare(a.saved));
   }
+  all() { return this.read().reviews; }
   get(id: string) {
     return this.read().reviews.find(r => r.id === id);
   }
