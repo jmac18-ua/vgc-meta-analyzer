@@ -8,6 +8,7 @@ from vgc_ai.dist.matchmaker import Matchmaker
 from vgc_ai.dist.serde import dumps, loads
 from vgc_ai.dist.worker import SelfPlayWorker
 from vgc_ai.train import run_local
+from vgc_ai.sim.obs import OBS_DIM
 from vgc_ai.train.model import PolicyValueNet
 
 
@@ -28,7 +29,7 @@ def test_worker_publishes_valid_trajectories(tmp_path, pool):
     assert len(trajs) == 6 and w.dropped == 0          # self-play: 2 trayectorias por partida
     for t in trajs:
         T = len(t)
-        assert T >= 2 and t.obs.shape == (T, 929) and t.done[-1] and not t.done[:-1].any()
+        assert T >= 2 and t.obs.shape == (T, OBS_DIM) and t.done[-1] and not t.done[:-1].any()
         assert t.kind[0] == 0                          # empieza en Team Preview
         assert np.isfinite(t.rew).all() and np.isfinite(t.logp).all()
         assert abs(t.rew[-1]) <= 1.5
@@ -49,6 +50,9 @@ def test_hot_reload_and_fsp(tmp_path, pool):
     w.play_one()
     assert w.version == 3                                # recarga sin reiniciar
     w.bridge.close()
+    # Una cola con datos sin leer impide que Python termine en Linux: cabían en su búfer con la observación anterior.
+    trajs, _ = drain(bus, 20)
+    assert trajs and bus.lag() == 0
 
 
 def test_backpressure_redis():

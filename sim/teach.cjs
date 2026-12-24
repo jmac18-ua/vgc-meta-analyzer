@@ -1,10 +1,11 @@
 'use strict';
 // Enseñar a la IA (34). Reproduce una práctica TERMINADA desde el lado del rival para que el jugador señale sus fallos.
-//   stdin  -> {op:'timeline'|'check', teams, record, step?, selection?}
+//   stdin  -> {op:'timeline'|'check'|'teams', teams, record, step?, selection?, use?}
 //   stdout <- resultado | {failure}
 // `step` numera las decisiones del rival (p2). Cada una se muestra con lo que la IA sabía entonces: sus peticiones, su
-// equipo y lo visible del jugador. `exportGame` genera el registro `vgc-teach/1` que consume vgc_ai/data/teach.py.
+// equipo y lo visible del jugador. `teams` enseña además los dos equipos completos, solo para el jugador. `exportGame` genera el registro `vgc-teach/1` que consume vgc_ai/data/teach.py.
 const {Game, foeView, act} = require('./practice.cjs');
+const {matchup} = require('./matchup.cjs');
 
 class UserError extends Error {}
 
@@ -74,10 +75,8 @@ function timeline(input) {
   return {steps, winner: game.battle.winner || '', ended: game.battle.ended};
 }
 
-/** Comprueba en el simulador la jugada propuesta y la traduce al comando que se guarda. */
-function verify(input) {
-  const {teams, record} = check(input);
-  const {step, selection} = input;
+/** Partida reproducida hasta justo antes de la decisión `step` de la IA, y lo que eligió. */
+function until(teams, record, step) {
   const total = record.events.filter(([side]) => side === 'p2').length;
   if (!Number.isInteger(step) || step < 0 || step >= total) throw new UserError('Decisión fuera de la partida.');
   const game = open(teams, record);
@@ -86,6 +85,21 @@ function verify(input) {
     if (side === 'p2' && k++ === step) { original = cmd; break; }
     apply(game, side, cmd);
   }
+  return {game, original};
+}
+
+/** Los dos equipos con sus datos reales en esa decisión y lo que haría cada ataque. */
+function teamsAt(input) {
+  const {teams, record} = check(input), use = input.use || {};
+  if (Object.values(use).some(n => n !== 0 && n !== 1)) throw new UserError('Hueco no válido.');
+  return matchup(until(teams, record, input.step).game, use);
+}
+
+/** Comprueba en el simulador la jugada propuesta y la traduce al comando que se guarda. */
+function verify(input) {
+  const {teams, record} = check(input);
+  const {step, selection} = input;
+  const {game, original} = until(teams, record, step);
   if (!Array.isArray(selection) || !selection.every(Number.isInteger)) throw new UserError('Selección inválida.');
   const options = choicesOf(game);
   let cmd;
@@ -123,9 +137,10 @@ function exportGame({id, group, saved, usePlayer, teams, record, lessons}) {
 function run(input) {
   if (input?.op === 'timeline') return timeline(input);
   if (input?.op === 'check') return verify(input);
+  if (input?.op === 'teams') return teamsAt(input);
   throw new UserError('Operación desconocida.');
 }
-module.exports = {timeline, verify, doubtsOf, exportGame, run, UserError};
+module.exports = {timeline, verify, teamsAt, doubtsOf, exportGame, run, UserError};
 
 if (require.main === module) {
   let text = '';

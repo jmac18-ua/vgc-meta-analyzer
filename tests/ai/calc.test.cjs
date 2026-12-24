@@ -104,6 +104,13 @@ test('modificadores, campo, inmunidades, megas, teracristal y probabilidad de de
   assert.throws(() => calc({...base, attacker: {text: SETS.flutter, boosts: {spa: 9}}}), UserError);
 });
 
+test('la bonificación única de la Tera Astral se aplica a las 16 tiradas', {skip}, () => {
+  const {calc} = require('../../sim/calc.cjs');
+  const result = calc({format: REGG, attacker: {text: 'Flutter Mane\nAbility: Protosynthesis\nTera Type: Stellar\n- Moonblast', tera: true}, defender: {text: SETS.amoonguss}, move: 'Moonblast'});
+  assert.deepEqual(result.rolls, [...result.rolls].sort((a, b) => a - b));
+  assert.ok(result.percent[0] < result.percent[1]);
+});
+
 function loadTs(file) {
   const ts = require(path.join(root, 'node_modules/typescript'));
   const previous = require.extensions['.ts'];

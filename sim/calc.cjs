@@ -118,6 +118,7 @@ function calc(input) {
       battle.activeMove = move;
       battle.activePokemon = attacker;
       battle.activeTarget = defender;
+      if (attacker.stellarBoostedTypes) attacker.stellarBoostedTypes = []; // bonificación única: igual en las 16 tiradas
       let damage = battle.actions.getDamage(attacker, defender, move, true);
       if (damage === false || damage === undefined) return {immune: damage === false, rolls: []};
       if (field.friendGuard) damage = battle.trunc(damage * 0.75); // Compañerismo del aliado del defensor

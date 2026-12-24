@@ -52,6 +52,17 @@ def test_every_legal_command_has_a_label(records):
                 assert d.side == "p2" and d.result == 0
 
 
+def test_last_reserve_in_the_second_slot_is_the_same_play():
+    from vgc_ai.sim.actions import PASS, SW0, build_masks
+    from vgc_ai.sim.tracker import Tracker
+    tr = Tracker("p1")
+    side = [{"ident": f"p1: {i}", "condition": c} for i, c in enumerate(("0 fnt", "0 fnt", "0 fnt", "50/100"))]
+    tr.request = {"forceSwitch": [True, True], "side": {"id": "p1", "pokemon": side}}
+    masks = build_masks(tr)
+    assert teach.action_of(tr, masks, "pass, switch 4") == teach.action_of(tr, masks, "switch 4, pass") == [SW0 + 1, PASS]
+    assert teach.action_of(tr, masks, "pass, pass") is None and teach.action_of(tr, masks, "pass, switch 3") is None
+
+
 def test_label_roundtrip_and_no_future_information(records):
     r = records[0]
     full = [d for d, s in teach.convert(r)[0] if d.side == "p2"]

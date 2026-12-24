@@ -192,6 +192,33 @@
 .vgc-teach legend{float:left;width:100%;padding:0;font-size:18px;font-weight:800}
 .sd label.vgc-check{display:flex;align-items:center;gap:10px;margin:18px 0 0}
 .sd label.vgc-check input{width:20px;height:20px;flex:none}
+/* Equipos y daños de la decisión */
+.vgc-panel.vgc-matchup{display:block}
+.vgc-matchup>summary{font-size:18px;font-weight:800;cursor:pointer}
+.vgc-matchup-body{display:grid;gap:18px;margin-top:14px}
+.vgc-matchup-body[aria-busy=true]{opacity:.6}
+.sd .vgc-matchup :is(p,h4){margin:0}
+.vgc-matchup h4{display:flex;align-items:center;gap:8px;font-size:17px;font-weight:800}
+.vgc-matchup small{color:var(--mut);font-size:14px}
+.vgc-matchup section{display:flex;flex-direction:column;gap:12px;min-width:0}
+.vgc-attacks{padding:14px;border-radius:17px;background:var(--raise)}
+.sd .vgc-matchup ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.vgc-attacks>div{padding-top:10px;border-top:2px solid var(--line)}
+.vgc-attacks li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;line-height:1.3}
+.vgc-attacks>div>ul{margin-top:6px}
+.vgc-attacks li strong{white-space:nowrap}
+.vgc-attacks li small{display:block}
+.vgc-attacks b{padding:2px 10px;border-radius:9px;background:var(--panel);font-size:14px;font-weight:800}
+.vgc-attacks b.ko{background:#b93a22;color:#fff}
+.vgc-attacks b.maybe{background:var(--sun);color:#14262b}
+.vgc-sets>li{display:grid;gap:8px;padding:12px 14px;border-radius:17px;background:var(--raise)}
+.vgc-sets>li.out{opacity:.65}
+.vgc-sets>li>div{display:flex;align-items:center;gap:8px;line-height:1.35}
+.vgc-sets strong{display:block;font-size:17px}
+.vgc-sets dl{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:0;text-align:center}
+.vgc-sets dl div{padding:5px 2px;border-radius:10px;background:var(--panel)}
+.vgc-sets dt{font-size:13px;color:var(--mut)}
+.vgc-sets dd{margin:0;font-weight:800}
 /* Equipos */
 .sd .vgc-app .vgc-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:14px}
 .sd .vgc-tools button{display:flex;align-items:center;gap:12px;min-height:88px;padding:12px 18px;border:2px solid var(--line);border-radius:20px;background:var(--raise);text-align:left;color:var(--mut)}

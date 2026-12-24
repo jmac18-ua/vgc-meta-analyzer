@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import PokemonSprite from '../PokemonSprite'
 import Actions,{describe,type Act} from './Actions'
 import Log from './Log'
+import Matchup from './Matchup'
 import Robot from './Robot'
 
 // Enseñar a la IA (34). Jugar contra ella, señalar sus fallos y guardar la jugada correcta con lo que ella sabía entonces.
@@ -115,6 +116,7 @@ export default function Teach({api,preset,onPlay,onReview}:{api:string,preset?:T
           <div className="vgc-panel"><h3>Lo que veía de ti</h3><ul className={'vgc-bench'+(step.preview?' six':'')}>{step.you.filter(y=>y!=='—').map((y,i)=>{const [name,...rest]=y.split(' · ');return <li key={i}><PokemonSprite name={name}/><span><strong>{name}</strong>{rest.join(' · ')}</span></li>})}</ul></div></div>
         <div className="vgc-panel vgc-more"><details open={!step.preview}><summary>Qué pasó después</summary><Log lines={step.log}/></details>
           <details open={step.preview}><summary>Equipo de la IA en ese momento</summary><ul className="vgc-bench">{step.ai.map((m,i)=><li key={i}><PokemonSprite name={m.name}/><span><strong>{m.name}{step.preview?'':` · ${m.hp} %${m.status?' '+m.status:''}${m.active?' · en el campo':''}`}</strong>{[m.item,m.ability].filter(Boolean).join(' · ')}<br/>{m.moves.join(', ')}</span></li>)}</ul></details></div>
+        <Matchup load={call} step={`/teach/${detail.id}/steps/${current}`}/>
         <h2>¿Qué debería haber hecho?</h2>
         {lesson && <p className="sd-note">{lesson.verdict==='fix'?'Tu corrección: ':'Marcada como buena: '}{lesson.labels.join(' · ')} <button className="sd-link" disabled={busy} onClick={forget}>Quitar</button></p>}
         {step.preview ? <><p>Elige cuatro en orden. Los dos primeros salen al campo.</p>

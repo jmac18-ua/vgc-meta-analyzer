@@ -44,6 +44,8 @@ def action_of(tr: Tracker, masks: dict, cmd: str) -> list[int] | None:
     parts = [p.strip() for p in cmd.split(",")]
     if masks["kind"] == "wait" or len(parts) != 2:
         return None
+    if masks["ctx"][0] and parts[0] == "pass":      # una sola reserva para dos huecos: la red siempre la saca por el primero,
+        parts.reverse()                             # y con un único Pokémon en pie los dos puestos equivalen
     act = (tr.request.get("active") or [None, None]) + [None, None]
 
     def find(mask, slot):

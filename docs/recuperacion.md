@@ -1,6 +1,30 @@
-# Recuperación local de VGC · 18/12/2026
+# Recuperación local de VGC · 24/12/2026
 
-Ejecutar desde la raíz en PowerShell. No publicar data, models, checkpoints, runs, credenciales ni documentos personales. Las copias están en el mismo disco y no cubren la pérdida física del equipo.
+Ejecutar desde la raíz en PowerShell. No publicar data, models, checkpoints, runs, credenciales ni documentos personales. Las copias de `data/backups` están en el mismo disco y no cubren la pérdida física del equipo. Para eso está la copia externa cifrada.
+
+## Copia externa cifrada
+
+Desde el 24/12/2026 el código está en GitHub y los datos que Git no guarda se copian cifrados a un repositorio privado aparte, `vgc-datos`. Cada copia es una versión con fecha y un solo archivo OpenPGP con AES-256. Contiene partidas y correcciones, equipos, historial, colecciones, exportaciones, modelos, evaluaciones y puntos de control. Quedan fuera los datos que se descargan o se generan (`data/smogon`, `data/replays`, `data/sim`, `data/vgc.db`).
+
+Crear una copia después de cada tanda de correcciones o de cada red nueva. La aplicación puede seguir abierta, pero no debe haber un entrenamiento en marcha.
+
+```powershell
+node scripts/private-backup.cjs create
+```
+
+El comando pide la contraseña dos veces, comprueba que el repositorio es privado, sube el archivo, lo descarga y verifica su contenido. Termina con «COPIA CORRECTA». **Sin la contraseña no hay forma de recuperar los datos.** Guardarla en un gestor de contraseñas, nunca en el proyecto. El archivo cifrado queda también en `data/backups/cifradas` y se puede llevar a un USB.
+
+```powershell
+node scripts/private-backup.cjs list
+```
+
+Para restaurar, indicar el nombre de una copia o la ruta de un archivo `.gpg`, y una carpeta que no exista. Se comprueban todas las huellas antes de escribir en ella. Después se copian sus carpetas `data`, `models`, `runs` y `checkpoints` a un clon del proyecto. Hacen falta `gh` con la sesión iniciada, Node y `gpg`, que en Windows viene con Git.
+
+```powershell
+node scripts/private-backup.cjs restore copia-AAAAMMDD-HHMM ../VGC-datos-restaurados
+```
+
+Si el programa no estuviera disponible, `gpg --output copia.tar.gz --decrypt ARCHIVO.gpg` y `tar -xzf copia.tar.gz` hacen lo mismo sin comprobar las huellas. Se puede cambiar de repositorio con `VGC_BACKUP_REPO`.
 
 ## Fuentes
 

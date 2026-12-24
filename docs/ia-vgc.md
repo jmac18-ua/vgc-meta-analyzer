@@ -119,7 +119,7 @@ Con el mismo protocolo, la primera red ganó 11/160 contra el heurístico. La me
 ### Enseñar con partidas propias
 
 1. Jugar desde **Jugar** contra la red neuronal y marcar los turnos dudosos. Durante la partida no se revela nada de la IA.
-2. Al terminar, elegir la jugada correcta. El simulador rechaza las combinaciones ilegales.
+2. Al terminar, elegir la jugada correcta. El simulador rechaza las combinaciones ilegales. **Los dos equipos y el daño de cada ataque** muestra las estadísticas reales de ambos y si cada ataque derrotaba a su objetivo. Incluye datos que la IA no conocía, por lo que conviene corregirla según lo que ella veía. Nada de ese apartado se guarda ni entra en el entrenamiento.
 3. Exportar con `npm run teach:export`. Se crea un JSONL por reglamento con red en `data/teaching/`, excluido de Git.
 4. Entrenar y evaluar en un solo paso con [teach_trial.py](../vgc_ai/train/teach_trial.py):
 
@@ -176,6 +176,26 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 - **Aprendizaje transferible** — Describir en qué otros problemas se aplicaría y bajo qué condiciones.
 
 ## Registro de cambios
+
+### 24/12/2026 · Ver los dos equipos y los daños al corregir
+
+- **Motivo** — Para corregir una jugada hace falta saber si un ataque derrotaba al objetivo. La pantalla solo enseñaba lo que veía la IA.
+- **Cambio** — [matchup.cjs](../sim/matchup.cjs) repite la partida guardada hasta la decisión y calcula las 16 tiradas de cada ataque de los Pokémon en el campo, con mega o Tera opcional. Tiene en cuenta campo, clima, pantallas, objetos, mejoras, inmunidades por habilidad, sustitutos, Banda Focus, Robustez y ataques que fallarían. La ruta es `GET /api/teach/:id/steps/:step/teams` y solo admite partidas terminadas.
+- **Información oculta** — El apartado es solo para el jugador. No cambia lo que muestra la vista de la IA, el registro de la partida, las correcciones guardadas ni la exportación.
+- **Efecto en el daño mostrado al jugar** — [estimate.cjs](../sim/estimate.cjs) suma ahora la mejora de Ataque Especial de Electrorrayo y Rayo Meteórico. También aplica la bonificación única de la Tera Astral a todas las tiradas. Antes solo la recibía la primera y el rango salía mal. [calc.cjs](../sim/calc.cjs) tenía el mismo error y está corregido. Las redes y la IA por reglas no usan estos cálculos.
+- **Verificación** — Se ejecutó en el simulador cada ataque calculado, sin críticos, y se comparó el daño. Reg. M-C, 22.407 ataques de 120 partidas. Reg. G, 23.373 ataques de 120 partidas. Las discrepancias llevaron a corregir varios casos. En M-C no queda ninguna. En Reg. G quedan 22, todas explicadas por los límites que siguen. Pruebas nuevas en `teach.test.cjs` y `calc.test.cjs`. Pantalla revisada con una copia de una partida real, en 360 px y en modo oscuro.
+- **Límites** — No cuenta los críticos ni lo que ocurra antes en el mismo turno. No calcula ataques que dependen del turno, como Contraataque. Las reservas muestran sus datos, pero no sus ataques. Con Tera Astral y un ataque de área de poca potencia, Showdown puede quitar al segundo objetivo cerca de un 8 % menos de lo indicado. En ataques de varios golpes, una baya que cura entre golpes impide dar una probabilidad exacta, y no se tiene en cuenta que el atacante caiga antes de terminar por Casco Dentado. Cinta Focus se ignora porque solo aguanta un 10 % de las veces.
+- **Hallazgo pendiente** — El daño mostrado durante la partida y la calculadora suelta no aplican las habilidades que anulan un tipo, como Absorbe Electricidad. Se tratará en la tarea 14.
+- **Aprendizaje transferible** — Comparar el cálculo con miles de ejecuciones reales descubrió errores que las pruebas escritas a mano no buscaban. Un cálculo que consulta el estado no debe gastarlo.
+
+### 24/12/2026 · No perder decisiones al sacar la última reserva por el segundo puesto
+
+- **Motivo** — La primera ejecución de las pruebas en GitHub falló. Al reproducirla completa en un clon limpio apareció una decisión legal del jugador que no se podía convertir en ejemplo de aprendizaje.
+- **Causa** — Cuando caen los dos Pokémon y queda una reserva, Showdown admite sacarla por cualquiera de los dos puestos. La red solo contempla el primero. Si el jugador o una corrección usaba el segundo, la decisión se contaba como «sin traducción» y no enseñaba nada.
+- **Cambio** — [teach.py](../vgc_ai/data/teach.py) traduce «pasar y sacar la reserva» a la forma que conoce la red. Con un solo Pokémon en pie los dos puestos equivalen. No cambian las máscaras, los modelos ni su forma de jugar.
+- **Verificación** — En 90 partidas aleatorias de Reg. G había 7 decisiones perdidas de 1.521. Con el cambio no se pierde ninguna. Caso nuevo en `tests/test_teach.py`. Además, `tests/test_dist.py` esperaba aún la observación de 929 valores. Era un error de la prueba, que no se ejecutó al cerrar la tarea 36. Otra prueba del mismo archivo dejaba partidas sin leer en la cola y, con la observación más grande, Python no terminaba en Linux. El entrenamiento no lo sufre porque cierra los procesos con un límite de espera.
+- **Límites** — No se ha vuelto a entrenar. El efecto en el aprendizaje será pequeño, porque la situación es poco frecuente.
+- **Aprendizaje transferible** — Una prueba con partidas aleatorias puede pasar muchas veces y ocultar un caso real. Al encontrarlo conviene añadir una prueba fija de esa situación.
 
 ### 24/12/2026 · Tarea 36 · La red puede ver efectos temporales y turnos restantes
 

@@ -154,6 +154,11 @@ test('API: marcar, archivar, corregir y exportar', {skip}, async t => {
   assert.equal((await call(`/teach/${id}/lessons`, {step: 1, selection: [99, 0]})).status, 400);
   assert.equal((await call(`/teach/${id}/lessons`, {step: 1, selection: [0, 0], reason: 'x'})).status, 400);
   assert.equal((await call('/teach/no')).status, 404);
+  const teams = (await call(`/teach/${id}/steps/1/teams`)).body;
+  assert.ok(teams.teams.you.length === 4 && teams.teams.ai.length === 4 && teams.attacks.length, 'equipos y daños de la decisión');
+  assert.equal((await call(`/teach/${id}/steps/99/teams`)).status, 400);
+  assert.equal((await call(`/teach/${id}/steps/1/teams?you=7`)).status, 400);
+  assert.equal((await call('/teach/no/steps/1/teams')).status, 404);
   const summary = (await call('/teach/summary')).body;
   assert.equal(summary.fixes, 1);
   assert.deepEqual(summary.reasons, [{reason: 'seleccion', count: 1, notes: ['mejor así']}]);
@@ -165,4 +170,112 @@ test('API: marcar, archivar, corregir y exportar', {skip}, async t => {
   assert.ok(!line.includes('mejor así'), 'las notas no se exportan');
   assert.equal(JSON.parse(line).lessons.length, 2);
   assert.equal((await call(`/teach/${id}/lessons/0`, undefined, 'DELETE')).body.length, 1);
+});
+
+const REGMC = 'gen9championsvgc2026regmc';
+const mon = (species, moves, extra = {}) => ({name: species, species, level: 50, nature: 'Serious', ability: '', item: '', evs: {}, ivs: {}, moves, ...extra});
+/** Partida preparada: `mine` y `foes` son los dos que salen; el resto es relleno. */
+function board(mine, foes, before = () => {}) {
+  const {Game} = require('../../sim/practice.cjs');
+  const {matchup} = require('../../sim/matchup.cjs');
+  const {Teams} = require(path.join(root, 'sim/node_modules/pokemon-showdown'));
+  const filler = ['Pelipper', 'Torkoal', 'Whimsicott', 'Dondozo'].map(s => mon(s, ['Protect']));
+  const game = new Game({teams: [mine, foes].map(t => Teams.pack([...t, ...filler])), format: REGG, seed: [1, 2, 3, 4], validate: false});
+  game.apply('p1', 'team 1234');
+  game.apply('p2', 'team 1234');
+  before(game.battle);
+  return use => {
+    const out = matchup(game, use);
+    out.hit = (side, move, name) => out.attacks.find(a => a.side === side && a.move === move).hits.find(h => h.name === name);
+    return out;
+  };
+}
+
+test('los dos equipos en una decisión: datos reales, sin cambiar la partida ni la vista de la IA', {skip}, () => {
+  const {timeline, teamsAt} = require('../../sim/teach.cjs');
+  const {Teams} = require(path.join(root, 'sim/node_modules/pokemon-showdown'));
+  const {teams, record} = playOut(3);
+  const frozen = JSON.stringify(record), before = JSON.stringify(timeline({teams, record}));
+  const first = teamsAt({teams, record, step: 0});
+  assert.deepEqual([first.preview, first.attacks.length, first.teams.you.length, first.teams.ai.length], [true, 0, 6, 6]);
+  const sets = Teams.unpack(teams[0]);
+  for (const [i, m] of first.teams.you.entries()) {
+    const set = sets[i];
+    assert.deepEqual([m.nature, m.points.hp, m.moves.length, m.hp], [set.nature, set.evs.hp, set.moves.length, m.maxhp]);
+  }
+  const step = timeline({teams, record}).steps.find(s => s.kind === 'move');
+  const now = teamsAt({teams, record, step: step.step});
+  assert.equal(now.turn, step.turn);
+  assert.equal(now.teams.you.length, 4);
+  for (const m of step.ai) assert.equal(Math.ceil(100 * now.teams.ai.find(x => x.name === m.name).hp / now.teams.ai.find(x => x.name === m.name).maxhp), m.hp);
+  for (const a of now.attacks) for (const h of a.hits) if (h.min !== undefined) assert.ok(h.min <= h.max && h.percent[0] <= h.percent[1]);
+  assert.equal(JSON.stringify(record), frozen);
+  assert.equal(JSON.stringify(timeline({teams, record})), before);
+  assert.throws(() => teamsAt({teams, record, step: 999}), /fuera de la partida/);
+  assert.throws(() => teamsAt({teams, record, step: step.step, use: {you: 5}}), /Hueco/);
+});
+
+test('veredictos: derrota, puede, aguanta, inmune y ataques con condición', {skip}, () => {
+  const bolt = mon('Raging Bolt', ['Thunderbolt', 'Thunderclap', 'Draco Meteor', 'Electro Shot'], {ability: 'Protosynthesis', nature: 'Modest', evs: {spa: 252}, teraType: 'Stellar'});
+  const incin = mon('Incineroar', ['Fake Out', 'Flare Blitz'], {ability: 'Blaze'});
+  const at = board([bolt, incin], [mon('Jolteon', ['Thunderbolt'], {ability: 'Volt Absorb', item: 'Focus Sash'}), mon('Dragonite', ['Extreme Speed'], {ability: 'Inner Focus', item: 'Focus Sash'})]);
+  const r = at();
+  assert.equal(r.hit('you', 'Thunderbolt', 'Jolteon').result, 'immune', 'Absorbe Electricidad');
+  assert.equal(r.hit('you', 'Draco Meteor', 'Dragonite').result, 'survives', 'Banda Focus con toda la vida');
+  assert.equal(r.attacks.find(a => a.move === 'Thunderclap').note, 'attack');
+  assert.equal(r.attacks.find(a => a.move === 'Electro Shot').note, 'charge');
+  assert.equal(r.hit('you', 'Fake Out', 'Dragonite').result, 'no');
+  const hurt = hp => board([bolt, incin], [mon('Snorlax', ['Body Slam'], {ability: 'Immunity'}), mon('Dragonite', ['Extreme Speed'], {ability: 'Inner Focus'})], b => {
+    b.p2.active[0].hp = hp;
+    b.p1.active[1].activeMoveActions = 1;
+  })();
+  const full = hurt(999).hit('you', 'Thunderbolt', 'Snorlax');
+  assert.equal(full.result, 'no');
+  assert.equal(hurt(full.min).hit('you', 'Thunderbolt', 'Snorlax').result, 'ko');
+  const edge = hurt(full.max).hit('you', 'Thunderbolt', 'Snorlax');
+  assert.equal(edge.result, 'chance');
+  assert.ok(edge.chance >= 1 && edge.chance < 16);
+  assert.equal(hurt(full.max + 1).hit('you', 'Thunderbolt', 'Snorlax').result, 'no');
+  assert.equal(hurt(50).hit('you', 'Fake Out', 'Snorlax').result, 'fails', 'Sorpresa ya no funciona');
+  // La bonificación única de la Tera Astral se aplica igual a las 16 tiradas.
+  const tera = board([bolt, incin], [mon('Snorlax', ['Body Slam'], {ability: 'Immunity'}), mon('Dragonite', ['Extreme Speed'])])({you: 0});
+  const hit = tera.hit('you', 'Thunderbolt', 'Snorlax');
+  assert.ok(tera.teams.you[0].used && tera.teams.you[0].mechanic === 'tera' && hit.min > full.min && hit.min < hit.max);
+});
+
+test('el daño coincide con ataques ejecutados en el simulador (Reg. G y M-C)', {skip}, () => {
+  const {Game} = require('../../sim/practice.cjs');
+  const {matchup} = require('../../sim/matchup.cjs');
+  const files = [[REGG, 'data/pool.json'], [REGMC, 'data/pools/' + REGMC + '.json']].filter(([, f]) => fs.existsSync(path.join(root, f)));
+  let checked = 0;
+  for (const [format, file] of files) for (let seed = 1; seed <= 3; seed++) {
+    const pool = require(path.join(root, file)).teams;
+    const game = new Game({teams: [pool[seed][1], pool[seed + 11][1]], format, seed: [seed, 5, 6, 7]});
+    let s = seed * 104729;
+    game.random = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+    let state = game.act([0, 1, 2, 3]);
+    for (let n = 0; n < 6 && !state.ended; n++) {
+      if (game.battle.requestState === 'move') {
+        const Battle = game.battle.constructor, text = JSON.stringify(game.battle.toJSON());
+        for (const a of matchup({battle: Battle.fromJSON(text), format}).attacks) for (const h of a.hits) {
+          if (a.note || h.accuracy || !['no', 'ko', 'chance', 'immune'].includes(h.result)) continue;
+          const battle = Battle.fromJSON(text), sides = {you: battle.p1, ai: battle.p2};
+          const user = sides[a.side].active[a.slot], foe = sides[h.to].active[h.slot], hp = foe.hp;
+          let lost = 0;
+          const damage = foe.damage.bind(foe);
+          foe.damage = (d, source, effect) => { const x = damage(d, source, effect); if (effect?.effectType === 'Move') lost += x; return x; };
+          const move = battle.dex.getActiveMove(a.move);
+          if (!move.willCrit) move.willCrit = false;
+          battle.actions.useMove(move, user, {target: foe});
+          if (move.multihit) continue;
+          checked++;
+          const [min, max] = h.result === 'immune' ? [0, 0] : [Math.min(h.min, hp), Math.min(h.max, hp)];
+          assert.ok(lost >= min && lost <= max, `${format} ${a.move} de ${user.name} a ${foe.name}: ${lost} fuera de ${min}–${max}`);
+        }
+      }
+      const next = game.act(state.options.map(l => Math.floor(game.random() * l.length)));
+      if (!next.error) state = next;
+    }
+  }
+  assert.ok(checked > 100, 'ataques comprobados: ' + checked);
 });

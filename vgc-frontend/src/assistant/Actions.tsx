@@ -9,7 +9,7 @@ export type Act={kind:'move'|'switch'|'pass',name:string,type?:string,status?:bo
 const TYPES:Record<string,[string,string]>={Normal:['Normal','#5f676b'],Fire:['Fuego','#b8431f'],Water:['Agua','#2b6ea8'],Electric:['Eléctrico','#8a6100'],Grass:['Planta','#2f7d35'],
   Ice:['Hielo','#2a7584'],Fighting:['Lucha','#a03a30'],Poison:['Veneno','#7a4bb0'],Ground:['Tierra','#8a5a22'],Flying:['Volador','#4a68b0'],Psychic:['Psíquico','#b03a6a'],
   Bug:['Bicho','#5d7414'],Rock:['Roca','#75683a'],Ghost:['Fantasma','#57508c'],Dragon:['Dragón','#4a4fb5'],Dark:['Siniestro','#4a4550'],Steel:['Acero','#56707d'],Fairy:['Hada','#a8457f'],Stellar:['Astral','#4c6167']}
-const typeName=(t?:string)=>TYPES[t||'']?.[0]||t||''
+export const typeName=(t?:string)=>TYPES[t||'']?.[0]||t||''
 const effect=(e?:number)=>e===undefined?'':e===0?'Sin efecto':e>1?'Muy eficaz':e<1?'Poco eficaz':'Eficacia normal'
 /** Daño estimado en % de los PS totales. En ataques de área nombra a cada rival. */
 const damage=(a:Act)=>a.dmg?.filter(d=>d.max>0).map((d,_,l)=>(l.length>1 || !a.target?d.to+' ':'')+(d.min===d.max?d.min:d.min+'–'+d.max)+' %'+(d.min>=d.hp?' · KO probable':d.max>=d.hp?' · KO posible':'')).join(' / ').replace(/^(?=.)/,'Quita ')

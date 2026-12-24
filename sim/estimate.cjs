@@ -5,6 +5,8 @@
 const rules = require('../vgc_ai/resources/formats.json');
 
 const AREA = ['allAdjacentFoes', 'allAdjacent'];
+// Suben un nivel el Ataque Especial antes de golpear, también cuando atacan en el mismo turno.
+const CHARGE_BOOST = ['electroshot', 'meteorbeam'];
 const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
 const all = value => Object.fromEntries(STATS.map(s => [s, value]));
 
@@ -33,9 +35,21 @@ function spreads(battle, foe, format) {
   };
 }
 
-/** Porcentaje de los PS totales que quita un ataque con una tirada (85 o 100). Null si no se puede estimar. */
-function hit(battle, user, foe, id, roll, most) {
-  const base = battle.dex.moves.get(id);
+/** Tipo con el que sale el ataque, con el clima, la habilidad y la mecánica ya aplicados. */
+function typed(battle, user, foe, id) {
+  const move = battle.dex.getActiveMove(id);
+  battle.setActiveMove(move, user, foe);
+  battle.singleEvent('ModifyType', move, null, user, foe, move, move);
+  battle.runEvent('ModifyType', user, foe, move, move);
+  return move.type;
+}
+
+/** PS que quita un ataque con una tirada (85 a 100) y número de golpes. `damage` es null si no se puede calcular. */
+function strike(battle, user, foe, id, roll, most) {
+  const base = battle.dex.moves.get(id), spa = user.boosts.spa, stellar = [...user.stellarBoostedTypes || []];
+  // Calcular no debe gastar nada: ni la mejora de carga ni la bonificación única por tipo de la Tera Estelar.
+  const restore = () => { user.boosts.spa = spa; if (user.stellarBoostedTypes) user.stellarBoostedTypes = stellar; };
+  if (CHARGE_BOOST.includes(id) && !user.volatiles[id]) user.boosts.spa = Math.min(6, spa + 1);
   battle.randomizer = damage => battle.trunc(battle.trunc(damage * roll) / 100);
   const one = n => {
     const move = battle.dex.getActiveMove(id);
@@ -52,11 +66,19 @@ function hit(battle, user, foe, id, roll, most) {
     return {damage: damage === false ? 0 : damage, hits: move.multihit};
   };
   const first = one(1);
-  if (typeof first.damage !== 'number') return null;
+  if (typeof first.damage !== 'number') { restore(); return {damage: null, hits: 1}; }
   const hits = Array.isArray(first.hits) ? first.hits[most ? 1 : 0] : first.hits || 1;
   let total = first.damage;
   for (let n = 2; n <= hits; n++) total += one(n).damage || 0;
-  return 100 * total / foe.maxhp;
+  restore();
+  return {damage: total, hits};
+}
+strike.type = typed;
+
+/** Lo mismo en porcentaje de los PS totales. Null si no se puede estimar. */
+function hit(battle, user, foe, id, roll, most) {
+  const {damage} = strike(battle, user, foe, id, roll, most);
+  return damage === null ? null : 100 * damage / foe.maxhp;
 }
 
 /**
@@ -104,4 +126,4 @@ function estimates(game, options) {
   });
 }
 
-module.exports = {estimates};
+module.exports = {estimates, strike};

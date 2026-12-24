@@ -374,6 +374,17 @@ export function assistant(app:Express) {
       res.json(lessons.lessons(req.params.id));
     } catch(e) {teamFailure(res,e);}
   });
+  // Equipos completos y daño de cada ataque en una decisión. Solo partidas terminadas: las que están en el archivo.
+  app.get('/api/teach/:id/steps/:step/teams',async(req,res)=>{
+    const slot=(value:unknown)=>value===undefined?undefined:Number(value);
+    try {
+      const game=findGame(req.params.id,res);
+      if(!game) return;
+      const {you,ai}=req.query;
+      res.json(await teachTool(game,{op:'teams',step:Number(req.params.step),
+        use:{...(you!==undefined && {you:slot(you)}),...(ai!==undefined && {ai:slot(ai)})}}));
+    } catch(e) {teamFailure(res,e);}
+  });
   app.delete('/api/teach/:id/lessons/:step',(req,res)=>{
     try {lessons.forget(req.params.id,Number(req.params.step));res.json(lessons.lessons(req.params.id));} catch(e) {teamFailure(res,e);}
   });

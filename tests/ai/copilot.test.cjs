@@ -30,7 +30,10 @@ function fake(state = {}) {
       if (req.teamPreview) choices = ['team 1234', 'team 3412', 'team 2143'];
       else {
         const opts = g.choices(g.battle.p1);
-        choices = [0, 1, 2].map(k => opts.map(list => list[Math.min(k, list.length - 1)].cmd).join(', '));
+        // Como la máscara real: los dos puestos no pueden cambiar al mismo Pokémon ni gastar la Tera a la vez.
+        const clash = (a, b) => a.startsWith('switch') && a === b || a.includes('terastallize') && b.includes('terastallize');
+        const pairs = opts[0].flatMap(a => (opts[1] || [null]).filter(b => !b || !clash(a.cmd, b.cmd)).map(b => b ? a.cmd + ', ' + b.cmd : a.cmd));
+        choices = pairs.slice(0, 3);
       }
       const rqid = state.mode === 'stale' ? this.rqid - 1 : this.rqid;
       return {type: 'suggestion', rqid, turn: g.battle.turn, kind: req.teamPreview ? 'preview' : 'move', win_prob: 0.5, latency_ms: 1,
