@@ -1,6 +1,6 @@
 # VGC · Plan de trabajo único
 
-Revisión del 18 de diciembre de 2026. **Consolidación, segundo piloto, evaluación y rival experimental M-C completados. Siguiente fase de IA en 32a.** Una sola persona o agente se ocupa del proyecto completo, desde la captura hasta el panel y la evaluación.
+Revisión del 24 de diciembre de 2026. **La aplicación funciona de principio a fin en Reg. G, M-A y M-C. El objetivo actual es que la red de M-C supere a la IA por reglas, a la que hoy gana el 15,2 % de las partidas.** Una sola persona o agente se ocupa del proyecto completo, desde la captura hasta el panel y la evaluación.
 
 ## Cómo continuar
 
@@ -11,13 +11,45 @@ Revisión del 18 de diciembre de 2026. **Consolidación, segundo piloto, evaluac
 - Comprobar memoria y estado antes de iniciar procesos. Alternar importación, captura, simulación intensiva y entrenamiento. Usar pruebas en serie y bases temporales. Mantener las copias del historial y los modelos publicados.
 - Consultar `npm run data:status` y `npm run capture:status`. Antes de entrenar usar `npm run data:pause` y confirmar la parada. Cuando termine cualquier entrenamiento y haya memoria, `npm run data:resume` permite reanudar las descargas. No retirar manualmente las reservas de procesos.
 
+## Próximos pasos
+
+Orden revisado el 24/12/2026. El detalle y el criterio de cierre de cada tarea están en P0, P1 y P2.
+
+| Orden | Tarea | Quién | Depende de | Qué se obtiene |
+|---:|---|---|---|---|
+| 1 | **39** Copia externa de los datos | Jugador elige destino, agente ejecuta | — | Correcciones, equipos y redes a salvo de un fallo del disco |
+| 2 | **41** Daño con campos y pantallas | Agente | 36, cerrada el 24/12 | Mejor IA por reglas, que es quien enseña a la red |
+| 3 | **32c** Nueva red base de M-C | Agente | 41 | Red entrenada con equipos corregidos y muchas más partidas |
+| 4 | **37** Autojuego en M-C | Agente | 32c | Intento de superar a la IA por reglas |
+| 5 | **38** Prueba final independiente | Agente | Red elegida en 32c o 37 | Medida con partidas reales que ninguna red ha visto |
+| 6 | **14**, **13** y **15** Copiloto en directo | Ambos | Red adoptada para M-C | Sugerencias durante partidas permitidas |
+
+**En paralelo**
+
+- **34a** · El jugador juega y corrige en M-C. Hay una partida de M-C guardada, sin marcas ni correcciones. Lo que corrija ahora sirve también para las redes siguientes, porque se guarda la partida completa y no lo que veía la red.
+- **22** y **40** · Huecos de fiabilidad y pruebas sin ejecutar. Caben mientras no haya un entrenamiento en marcha.
+- **25b** · Consultar en enero las estadísticas de diciembre. Si incluyen M-D, seguir con **02c**.
+
+**Por qué este orden**
+
+- **36 y 41 antes que 32c.** Cambiar la observación o el profesor invalida la comparación entre redes. Hacerlo después obligaría a repetir 32c y 37. La red actual tampoco sabe cuántos turnos quedan de Viento Afín, el arquetipo con peores resultados el 18/12, aunque no está demostrado que sea la causa.
+- **Más partidas.** La red actual aprendió de 200 partidas simuladas. En Reg. G se usaron 3.500 y la imitación llegó al 36 % contra la IA por reglas.
+- **Autojuego después.** En Reg. G fue lo que llevó la red del 36 % a alrededor del 60 %. En M-C no se ha probado. Los reglamentos no son comparables, así que es un indicio y no una previsión.
+- **No insistir ahora con MCTS como profesor.** Dos ensayos (32a y 32b) no demostraron mejora y la ventaja desapareció con los equipos corregidos.
+
+**Decisiones del jugador**
+
+1. Elegir el destino de la copia externa (39).
+2. Decidir si el constructor debe entender lenguaje libre, lo que implica un modelo de lenguaje con su coste o descarga (10c).
+3. Elegir el alcance de las tareas aplazadas 23 y 24 cuando la red de M-C esté adoptada.
+
 ## Estado de la aplicación
 
 | Reglamento | Equipos locales | Crear y practicar | Red neuronal |
 |---|---:|---|---|
 | Reg. G | 200 | Sí | Disponible con ONNX nativo en Windows |
 | Champions M-A | 200 | Sí | Sin modelo publicado |
-| Champions M-C | 200 | Sí | ONNX experimental opcional. Rival por reglas predeterminado |
+| Champions M-C | 200 | Sí | ONNX experimental. «Jugar» la propone para poder corregirla, con la IA por reglas como alternativa |
 | Champions M-D | 0 | Simulador y validador disponibles. Faltan datos y colección | Sin modelo publicado |
 
 El constructor conversacional aplica reglas a equipos existentes. El copiloto se ha probado en prácticas y con servidor privado. Falta validar la conexión con el cliente oficial en una partida privada permitida.
@@ -30,47 +62,14 @@ El constructor conversacional aplica reglas a equipos existentes. El copiloto se
 
 Último corte auditado. Las 12 salas anteriores sin cronología siguen en el análisis del meta. Siete salas válidas carecen de hojas. Las decisiones incluyen acciones parcialmente desconocidas y excluyen las salas en reserva. Hay 26 muestras agregadas de Smogon, 24 de ellas de M-C y M-C BO3 entre septiembre y noviembre. Los cortes de Elo de un mismo periodo se solapan.
 
-### Comprobación de 29 y 31 · 17/12/2026
-
-Se usaron 12 combates por reglamento con sim/sample-replays.cjs, semillas iniciales 21 para Reg. G y 3 para M-C. La referencia privada se guarda solo en truth del simulador. Se contrastaron directamente los tokens de observación de los activos propios en los turnos reconstruidos. Coincidieron especie, habilidad, estado y PS con margen de dos puntos porcentuales en 322 activos de Reg. G y 376 de M-C. Los controles detectaron y permitieron corregir los componentes de As One, las formas de Terapagos y Floette y una acción impuesta por Encore.
-
-| Acción etiquetada sobre el total de referencia | Reg. G | M-C |
-|---|---:|---:|
-| Parejas iniciales | 24/24 | 24/24 |
-| Ataques con objetivo compatible | 226/320 | 291/398 |
-| Cambios voluntarios y sustituciones | 48/102 | 35/85 |
-| Mecánica especial, incluida en ataques | 20/24 | 15/18 |
-
-Todas las etiquetas anteriores coincidieron en esta muestra. Un objetivo redirigido desde un hueco vacío se admite si el original no era elegible en la máscara. El resultado no garantiza que se recupere el objetivo original. La cobertura de cambios es baja porque se excluyen entradas de reservas no vistas. En registros reales con la hoja posterior a teampreview se omite la selección. Los tests alteran la continuación, las hojas y los metadatos y comprueban observaciones y máscaras. Las muestras de prueba congeladas son pequeñas. No comparar sus porcentajes con la tasa de victoria de una partida.
-
-### Cierre de 27a · 17/12/2026
-
-Se alcanzaron 1.000 salas válidas de M-C en 452 grupos, 448 de ellos series vinculadas con ambas hojas. 842 salas cuentan con los dos Elo. La muestra está sesgada hacia BO3 y fechas próximas al fin de mes. Por mes de publicación UTC hay 300 de septiembre, 300 de octubre, 367 de noviembre y 33 de diciembre. Las cuatro BO1 no aportan decisiones por falta de hojas. No extrapolar los porcentajes a toda la clasificación.
-
-| Conjunto M-C | Salas | Grupos | Hojas y Elo completos | Decisiones utilizables | Con primera acción conocida |
-|---|---:|---:|---:|---:|---:|
-| Entrenamiento | 711 | 324 | 598 | 10.719 | 8.913 |
-| Validación | 149 | 63 | 134 | 2.134 | 1.780 |
-| Prueba fija | 10 | 6 | 0 | 89 | 66 |
-| Reserva sin convertir | 130 | 59 | 106 | — | — |
-
-No hay grupos compartidos ni cronologías idénticas. Las 10 salas de prueba coinciden con las originales. Ninguna permite evaluar a la vez por Elo y hojas, por lo que la prueba fija no respalda conclusiones por nivel competitivo. Conservarla y definir por separado una prueba complementaria con series reservadas antes de consultar sus resultados. Cuatro decisiones de entrenamiento conservaron solo la parte compatible con sus máscaras. El piloto condiciona la segunda acción a la primera. Si esta falta, la fila puede contribuir al valor, pero no a la política.
-
-La exportación local es `data/exports/vgc-replay-1-gen9championsvgc2026regmc-1797545310295.jsonl`. Sus archivos adjuntos añaden los sufijos `.split.json` y `.audit.json`. Contienen las particiones, los recuentos y las huellas SHA-256. El lector JSONL procesa una sala cada vez. La auditoría tardó 14,03 s con un pico de 42,7 MiB en Python. No incluye la acumulación de tensores del entrenamiento. Última verificación con 29 pruebas de Python en test_replays.py y test_sim.py y 6 de Node en tests/meta/dataset.test.cjs.
-
-Se verificó la copia final `data/backups/mc1000-20261217.sqlite` con 1.032 salas y 1.031 observaciones. Integridad y claves externas correctas, sin pérdida de filas frente a la copia de 983 válidas. Importador y capturador detenidos. Descargas en pausa. Los cursores permiten continuar sin repetir salas.
-
-### Piloto de M-C del 17/12/2026
-
-El informe local `checkpoints/pilot-gen9championsvgc2026regmc-20261217/report.json` y el archivo `pilot.pt` confirman una ejecución de ocho épocas. Se usó una exportación anterior de 8 salas, con dos series con hojas, una para entrenar y otra para evaluar. De 3.510 decisiones de entrenamiento, 3.461 eran simuladas y 49 reales. El piloto ganó 6 de 40 partidas contra el heurístico (15 %), con 0 acciones rechazadas en 341 decisiones. Esta prueba demuestra que el proceso funciona. Mantener el rival por reglas hasta disponer de una mejora reproducible.
-
 ## P0 · Datos fiables y entrenamiento reproducible
 
 - [x] **29. Validar la reconstrucción**. 17/12. Se eliminaron la anticipación de reservas y hojas tardías y la persistencia de estimaciones sintéticas. Se verificaron objetivos, habilidades, formas, Encore y máscaras. Pasaron 28 pruebas de test_replays.py y test_sim.py. Véase el [contrato](datos-v1.md).
 - [x] **31. Fijar la evaluación**. 17/12. Se congelaron manifiestos .jsonl.split.json en data/exports para M-C (21/2/10 salas de entrenamiento, validación y prueba) y M-D (10/1/3). El piloto consume solo entrenamiento y validación reales. Se comprobaron estabilidad, exclusión BO3 sin vínculo y rechazo de duplicados. Las dos series del primer piloto M-C quedan fuera de prueba. Muestras pequeñas, sin garantía de diversidad.
 - [x] **27a. Ampliar M-C por lotes**. 17/12. Se alcanzaron 1.000 de 1.000 salas válidas con copias verificadas y lotes de hasta 25. M-D alcanza 20 salas y 14 grupos, 11 con hojas. Véase el cierre de 27a.
 - [x] **05b. Proteger y reproducir el estado actual**. 18/12. [Recuperación](recuperacion.md). El índice original denegó escritura. Se conservó el historial y un commit de 220 archivos en un repositorio local independiente, sin publicar. Paquete Git verificado y clonado. npm ci en raíz, sim y web, compilación de servidor, Vite y panel, datos regenerados y prácticas de Reg. G y M-A en Windows. En el clon pasaron 28 pruebas de Python y se omitió M-C sin el simulador adicional. En el árbol principal pasaron las 29, incluidas las de M-C, y 100 de Node con tres opcionales omitidas. ONNX de Reg. G terminó la partida sin rechazos. Se verificaron tres bases y 119 archivos de copia en total. Restauración aislada de 1.032 salas y 1.031 detalles con la huella original. No se ejecutó el flujo remoto de CI ni se hizo una copia externa.
-- [ ] **25b. Obtener estadísticas M-D**. Consultar la disponibilidad sin mezclar periodos, cortes ni reglamentos. Importar cuando exista una referencia compatible y verificar procedencia e integridad. Esta espera no bloquea M-C.
+- [ ] **39. Proteger el trabajo actual**. 24/12. Código y documentación en la rama `consolidacion` de GitHub, repositorio público, sin datos personales, partidas ni pesos. `main` tiene un cambio del README que choca con el de esta rama y habrá que resolver al integrarla. **Falta** la copia de datos. Las correcciones, los equipos reparados y las redes no están en Git, el equipo tiene un solo disco y la última copia es del 18/12. Copiar a otro dispositivo o a una nube privada `data/teaching.sqlite`, `data/pools`, el historial, `models` y los puntos de control vigentes. Cierre: copia restaurada en una carpeta aislada con huellas correctas y pasos en [recuperación](recuperacion.md).
+- [ ] **25b. Obtener estadísticas M-D**. Consultar la disponibilidad sin mezclar periodos, cortes ni reglamentos. Importar cuando exista una referencia compatible y verificar procedencia e integridad. Esta espera no bloquea M-C. Consultado el 23/12: noviembre de 2026 solo incluye M-C y diciembre no está publicado. Próxima consulta en enero de 2027.
 - [ ] **02c. Completar M-D**. La instalación aislada y el soporte de M-C están listos. Tras 25b, generar 200 equipos legales de M-D, probar editor, constructor, calculadora y combates completos, conservar las revisiones anteriores y habilitar el reglamento en el panel.
 
 ## P1 · Crear equipos, practicar y recibir asistencia
@@ -79,24 +78,33 @@ El informe local `checkpoints/pilot-gen9championsvgc2026regmc-20261217/report.js
 - [x] **16. Evaluación del segundo piloto**. 18/12. 800 partidas completas en cinco cruces, tres arquetipos, dos semillas, lados y equipos alternados. Cero rechazos. La segunda red ganó 105/160 al primer piloto, 41/160 al heurístico y 27/160 a MCTS. El primero ganó 11/160 y 13/160 respectivamente contra esos dos rivales. Mejora frente al heurístico de 18,75 puntos (IC 95 % por parejas de +8,75 a +28,13). El intervalo de mejora frente a MCTS incluye el cero. Véanse latencias, memoria y desglose en el informe.
 - [x] **11d. Servir el modelo de Champions M-C**. 18/12. ONNX local opcional en prácticas, con verificación de formato, vocabulario, Pokédex, grafos y salidas. Se rechazó el modelo de Reg. G al solicitar M-C. Las 1.423 decisiones de las 160 partidas repetidas contra el heurístico coincidieron con PyTorch. Prácticas de ambos reglamentos y selección por API verificadas. El heurístico sigue siendo el predeterminado. Servidor, web y panel compilados. Pasaron 43 pruebas de Python. En Node pasaron 100 de 104, tres de servidor privado quedaron omitidas y se corrigió una referencia de prueba fuera de ámbito. Las siete del bloque afectado pasaron al repetirlo. No se comprobó visualmente el navegador.
 - [x] **34. Enseñar a la IA**. 23/12. Apartado del panel para jugar contra la red, marcar fallos y corregirlos al terminar. Archivo permanente en `data/teaching.sqlite`, exportación con `npm run teach:export` y opción `--teach` en el piloto. Pruebas de Node y Python superadas y recorrido completo en M-C. [Diseño y límites](ia-vgc.md#enseñar-con-partidas-propias).
-- [ ] **34a. Entrenar con correcciones**. Reunir correcciones de partidas de M-C con varias parejas de equipos, también en la parte reservada. Ajustar el segundo piloto con `--init` y `--teach` y comparar con la misma red ajustada sin correcciones. Adoptar solo si mejora en partidas contra el heurístico y no empeora contra la versión anterior.
-- [ ] **32a. Ajuste con profesor MCTS**. Preparado con --init, 200 iteraciones y validación estable. Se comprobó la carga de pesos y la generación de 15 decisiones en un combate sin entrenar. Antes de ejecutar, estimar consumo, prefijar parada temprana y una evaluación adicional independiente con hojas y Elo. Medir Viento Afín y buscar datos BO1 utilizables. Mantener el piloto elegido y el heurístico disponibles.
-- [ ] **10b. Mejorar la creación asistida**. Consultar el meta filtrado y la calculadora. Proponer sets más allá de la colección, conservar restricciones y explicar alternativas. Validar cada propuesta, permitir deshacer y probar el equipo guardado. Evaluar un modelo de lenguaje para interpretar peticiones.
-- [ ] **22. Completar las pruebas de fiabilidad**. Revisar [hallazgos de arquitectura](revision-arquitectura.md) frente a [resultados](resultados.md). Verificar seguimiento, recuperación de entrenamiento, versiones de observaciones y fallos de inferencia. Documentar las limitaciones que sigan vigentes.
-- [ ] **13. Integrar el copiloto con el cliente oficial**. Validar en una sala privada permitida la lectura autorizada de la petición del jugador, sin credenciales almacenadas. Ofrecer hasta tres acciones legales y descartar sugerencias antiguas al cambiar de turno. Elección manual.
-- [ ] **14. Explicaciones en directo**. Incorporar hojas abiertas, objetivos, prioridades, cambios y rangos de daño. Distinguir datos públicos, hipótesis y estimaciones. Comprobar resultados con el simulador y separar frecuencia de elección de probabilidad de ganar.
+- [ ] **34a. Entrenar con correcciones**. Herramienta preparada y ensayada con lecciones sintéticas (`vgc_ai.train.teach_trial`), con control y regla de decisión fijada. El panel muestra el avance y avisa de ataques sin efecto o contra el compañero (`teach.test.cjs` 5/5). **Falta** reunir correcciones del jugador en M-C, al menos 60 para entrenar, 12 reservadas y 10 emparejamientos. A 24/12 hay cero. Partir de la mejor red disponible en ese momento. Cierre: ejecutar el ensayo con correcciones reales y registrar la decisión. [Pasos](ia-vgc.md#enseñar-con-partidas-propias).
+- [x] **32a. Ajuste con profesor MCTS**. 23/12. Ejecutado con 200 partidas, control, parada temprana y regla prefijada. 16,3 % contra el heurístico frente a 10,6 % de la red anterior, con un intervalo que incluye cero, y 46,3 % contra ella. **No se adopta.** [Resultado](ia-vgc.md#registro-de-cambios).
+- [x] **32b. Segundo intento con MCTS**. 23/12. 1.000 partidas del profesor, tres semillas y 60 parejas. 24,2 % contra el heurístico frente al 17,9 % de la red anterior (mejora de 6,3 puntos, IC 95 % de −0,3 a 12,8). No cumple la regla y **no se adopta**. Con los equipos corregidos de 35, la ventaja sobre el control desaparece. [Resultado](ia-vgc.md#registro-de-cambios).
+- [x] **35. Habilidades anteriores a la megaevolución**. 23/12. Corregidos la práctica, el generador, las colecciones M-A y M-C y la muestra de evaluación. El validador rechaza el error (`test_champions.py` 7/7). Nueva referencia de `mc2-r35-20261218` con 60 parejas, 15,2 % contra el heurístico y 14,6 % contra MCTS. Las redes no se han vuelto a entrenar. [Detalle](ia-vgc.md#registro-de-cambios).
+- [x] **36. Ampliar la observación de la red**. 24/12. Recoge el hallazgo A5, antes en 22. La versión 2 añade diez efectos temporales y los turnos restantes de clima, campo, Espacio Raro, Viento Afín y pantallas, solo con información pública. Sin discrepancias con el simulador ni incoherencias en 1.000 partidas reales. Las redes actuales conservan su observación y repiten 640 partidas idénticas. Pasan `test_sim.py`, `test_train.py`, `test_replays.py`, `test_teach.py`, `test_champions.py` y las de práctica neuronal. En Windows no se ejecutaron `test_api`, la prueba del servidor web ni la del bot, por falta de bibliotecas. No se ha medido si mejora el juego, eso corresponde a 32c. [Detalle](ia-vgc.md#registro-de-cambios).
+- [ ] **41. Daño con campos y pantallas**. Descubierto en 36. La calculadora de la IA por reglas no tiene en cuenta campos, presentes en el 42 % de los turnos reales de M-C, ni Reflejo, Pantalla de Luz o Velo Aurora. Hacerlo antes de 32c, porque esa IA genera los ejemplos con los que aprende la red. Una entrada de las redes actuales sale de esta calculadora, así que deben seguir recibiendo el cálculo anterior. Cierre: contraste con el simulador, comparación por 60 parejas de la IA por reglas nueva contra la anterior y nueva referencia si se adopta.
+- [ ] **32c. Nueva red base con equipos corregidos**. Requiere 41. La observación de 36 está lista. La red actual aprendió de 200 partidas simuladas con el error de 35. Entrenar con las decisiones reales y partidas nuevas de la IA por reglas en tres tamaños (por ejemplo 200, 1.000 y 3.500), con parada temprana y tres semillas. Comparar la observación antigua y la nueva con las mismas partidas para saber qué aporta cada cambio. Fijar la regla antes de empezar y usar la referencia de 60 parejas (15,2 % contra la IA por reglas y 14,6 % contra MCTS). Cierre: red adoptada o descartada, con la curva de tamaño registrada.
+- [ ] **37. Autojuego en M-C**. Requiere 32c. Ajustar la red base con PPO, como en Reg. G. `run_local.py` no se ha probado en M-C y solo sabe empezar imitando a la IA por reglas, así que falta permitir que parta de la red de 32c. Hacer primero un ensayo corto para medir memoria y tiempo. Como referencia, `run2` de Reg. G usó 310.000 decisiones y unas dos horas. Vigilar que no olvide las decisiones reales. Cierre: comparación con 60 parejas contra la IA por reglas, MCTS y la red de partida. Hito propuesto: superar el 50 % contra la IA por reglas con el intervalo por encima de esa cifra.
+- [ ] **38. Prueba independiente con partidas reales**. Separada de 32c. Hay 130 salas de M-C en reserva sin convertir, 106 con hojas y ambos Elo. Definir por escrito métrica, cortes de Elo y criterio antes de abrirlas y usarlas una sola vez, con la red ya elegida. Todas las decisiones reales proceden de BO3. Las cuatro BO1 guardadas no traen hojas, así que el resultado no se podrá extender a BO1.
+- [x] **10b. Mejorar la creación asistida**. 23/12. Entiende peticiones directas (añadir, cambiar, quitar, otro objeto, ataques o set, funciones, resistencias, sin megas) y no toca el equipo si no las entiende. Consulta el meta y la calculadora y propone sets de fuera de la colección. Ocho pruebas de Node y recorrido en el panel. [Detalle y límites](ia-vgc.md#registro-de-cambios).
+- [ ] **10c. Lenguaje libre en la creación asistida**. Pendiente de decisión del jugador. Comparar un modelo de lenguaje local y uno externo para preguntas y peticiones abiertas, con su coste, privacidad y funcionamiento sin conexión. Las propuestas deben seguir pasando por el validador.
+- [ ] **22. Completar las pruebas de fiabilidad**. 23/12. Corregidos A6, A8, A9, A10 y A13, con una prueba por hallazgo. A5 pasa a 36. PostgreSQL, S3 y Redis reales se comprobarán en 23, porque la aplicación local no los usa. **Falta** el tiempo límite de `Bridge.recv` en `vgc_ai/sim/battle.py`, que hoy espera sin fin si el simulador se bloquea. Cierre: una prueba con un simulador que no responde, sin procesos huérfanos, y [revisión de arquitectura](revision-arquitectura.md) al día.
+- [ ] **13. Integrar el copiloto con el cliente oficial**. El copiloto está limitado a Reg. G. Ampliarlo a M-C cuando haya una red adoptada en 32c o 37. Validar en una sala privada permitida la lectura autorizada de la petición del jugador, sin credenciales almacenadas. Ofrecer hasta tres acciones legales y descartar sugerencias antiguas al cambiar de turno. Elección manual.
+- [ ] **14. Explicaciones en directo**. Incorporar hojas abiertas, objetivos, prioridades, cambios y rangos de daño. Distinguir datos públicos, hipótesis y estimaciones. Comprobar resultados con el simulador y separar frecuencia de elección de probabilidad de ganar. 23/12: la práctica muestra el daño estimado de cada ataque sin usar datos ocultos (`estimate.test.cjs`). **Falta** llevarlo a las partidas en directo y añadir hojas abiertas, prioridades y cambios.
 - [ ] **15. Validar el uso real permitido**. Comprobar ambos lados, BO3, temporizador, reconexión y rechazo de acciones. Suspender sugerencias si el estado es dudoso. Mantener el bloqueo de partidas puntuadas y ofrecer revisión posterior cuando la asistencia esté prohibida.
 
 ## P2 · Experiencia de uso y mantenimiento
 
-- [x] **33. Rediseñar la interfaz de IA**. 23/12. Cinco apartados con dirección propia (Inicio, Jugar, Enseñar a la IA, Mis equipos y Metajuego). Combate con campo, PS, estados, clima y botones por movimiento, corrección con el mismo selector y modo oscuro. Comprobado en el panel con una partida completa de M-C contra la red y una corrección guardada, a unos 1.200 y 390 px y sin desbordamiento horizontal. **Límites.** La prueba de navegador se adaptó, pero no se ha ejecutado porque Playwright no está instalado. El teclado y el contraste no se han medido en las vistas nuevas. El editor, la calculadora y el copiloto heredan los estilos sin rediseño propio. Los nombres de movimientos y objetos siguen en inglés.
-- [ ] **19. Verificar imágenes**. Comprobar recursos reales, permisos, variantes y alternativa accesible ante fallos de carga.
+- [x] **33. Rediseñar la interfaz de IA**. 23/12. Cinco apartados con dirección propia (Inicio, Jugar, Enseñar a la IA, Mis equipos y Metajuego). Combate con campo, PS, estados, clima y botones por movimiento, corrección con el mismo selector y modo oscuro. Comprobado en el panel con una partida completa de M-C contra la red y una corrección guardada, a unos 1.200 y 390 px y sin desbordamiento horizontal. **Límites.** La prueba de navegador se adaptó, pero no se ha ejecutado porque Playwright no está instalado. El editor, la calculadora y el copiloto heredan los estilos sin rediseño propio. **Ampliación del 23/12.** La transcripción incluye el porcentaje de daño y su causa. El contraste del texto cumple 4,5:1 (3:1 en texto grande) en ambos temas en los cinco apartados, el combate, la corrección, el editor, la calculadora, la creación guiada, el copiloto y la revisión de jugadas, medido con un script en el navegador. Al confirmar un turno se perdía el foco del teclado y ahora vuelve a la pregunta del turno. No se ha probado con lector de pantalla. Los nombres de movimientos y objetos siguen en inglés.
+- [x] **19. Verificar imágenes**. 23/12. Se contrastaron los identificadores con el directorio de Showdown. Todas las especies legales de los cuatro reglamentos tienen identificador. Faltaban las imágenes de 11 megaevoluciones de M-C y M-D (entre ellas Raichu, Staraptor y Falinks), que ahora se toman de la carpeta de animados. Con las animaciones del sistema desactivadas se muestra el primer fotograma. Si todo falla queda el dibujo generado, con el nombre siempre visible. Solo Rockruff-Dusk carece de imagen en Reg. G. Las imágenes se cargan de Showdown bajo demanda y no se redistribuyen.
+- [ ] **40. Ejecutar las pruebas pendientes**. Con permiso para instalar `httpx`, Playwright y el navegador de prueba, ejecutar `test_data.py::test_api` en Windows, la prueba de navegador adaptada al rediseño, `test_dist.py` en WSL y las tres del servidor privado. Al subir la rama (39), revisar también la CI, que nunca se ha ejecutado con estos cambios. Cierre: resultado de cada una registrado aquí y fallos corregidos.
 - [ ] **04b. Verificar la protección de memoria en vivo**. Las copias y restauración están probadas. Registrar pausa por debajo de 768 MiB y reanudación a 896 MiB durante una sesión conectada si se dan las condiciones. No forzar falta de memoria.
 - [ ] **04a. Caducidad en LocalStack**. Con un entorno temporal, comprobar eliminación efectiva de registros incompletos y conservación de partidas terminadas. Independiente del historial SQLite.
 
 ## Aplazadas
 
-- [ ] **23. Despliegue y fuentes adicionales**. Revisar infraestructura, servicios, permisos, persistencia y restauración. Valorar equipos de torneos verificados.
+- [ ] **23. Despliegue y fuentes adicionales**. Revisar infraestructura, servicios, permisos, persistencia y restauración. Incluye probar PostgreSQL, S3 y Redis reales. Valorar equipos de torneos verificados.
 - [ ] **24. Funciones sociales y torneos**. Decidir el alcance de usuarios, chat, entrenadores y torneos antes de diseñarlos.
 
 ## Entregas completadas
@@ -133,7 +141,45 @@ El informe local `checkpoints/pilot-gen9championsvgc2026regmc-20261217/report.js
 
 ## Registro de revisión
 
+24/12/2026 · Se contrastó el plan con el código, los informes de entrenamiento, el archivo de enseñanza, las copias y el repositorio remoto. Se añadió «Próximos pasos», se crearon 36 a 40, A5 y la prueba independiente se separaron de 22 y 32c, y los cierres del 17/12 pasaron a un anexo sin cambios de texto. No se ejecutaron pruebas ni entrenamientos.
+
 17/12/2026 · Se verificaron los dos JSONL más recientes con el importador Python y pasaron 21 pruebas seleccionadas de datos, constructor, simulador de Champions y sesiones de práctica. No se repitió el entrenamiento ni la suite completa.
+
+## Anexo · Cierres del 17/12/2026
+
+### Comprobación de 29 y 31 · 17/12/2026
+
+Se usaron 12 combates por reglamento con sim/sample-replays.cjs, semillas iniciales 21 para Reg. G y 3 para M-C. La referencia privada se guarda solo en truth del simulador. Se contrastaron directamente los tokens de observación de los activos propios en los turnos reconstruidos. Coincidieron especie, habilidad, estado y PS con margen de dos puntos porcentuales en 322 activos de Reg. G y 376 de M-C. Los controles detectaron y permitieron corregir los componentes de As One, las formas de Terapagos y Floette y una acción impuesta por Encore.
+
+| Acción etiquetada sobre el total de referencia | Reg. G | M-C |
+|---|---:|---:|
+| Parejas iniciales | 24/24 | 24/24 |
+| Ataques con objetivo compatible | 226/320 | 291/398 |
+| Cambios voluntarios y sustituciones | 48/102 | 35/85 |
+| Mecánica especial, incluida en ataques | 20/24 | 15/18 |
+
+Todas las etiquetas anteriores coincidieron en esta muestra. Un objetivo redirigido desde un hueco vacío se admite si el original no era elegible en la máscara. El resultado no garantiza que se recupere el objetivo original. La cobertura de cambios es baja porque se excluyen entradas de reservas no vistas. En registros reales con la hoja posterior a teampreview se omite la selección. Los tests alteran la continuación, las hojas y los metadatos y comprueban observaciones y máscaras. Las muestras de prueba congeladas son pequeñas. No comparar sus porcentajes con la tasa de victoria de una partida.
+
+### Cierre de 27a · 17/12/2026
+
+Se alcanzaron 1.000 salas válidas de M-C en 452 grupos, 448 de ellos series vinculadas con ambas hojas. 842 salas cuentan con los dos Elo. La muestra está sesgada hacia BO3 y fechas próximas al fin de mes. Por mes de publicación UTC hay 300 de septiembre, 300 de octubre, 367 de noviembre y 33 de diciembre. Las cuatro BO1 no aportan decisiones por falta de hojas. No extrapolar los porcentajes a toda la clasificación.
+
+| Conjunto M-C | Salas | Grupos | Hojas y Elo completos | Decisiones utilizables | Con primera acción conocida |
+|---|---:|---:|---:|---:|---:|
+| Entrenamiento | 711 | 324 | 598 | 10.719 | 8.913 |
+| Validación | 149 | 63 | 134 | 2.134 | 1.780 |
+| Prueba fija | 10 | 6 | 0 | 89 | 66 |
+| Reserva sin convertir | 130 | 59 | 106 | — | — |
+
+No hay grupos compartidos ni cronologías idénticas. Las 10 salas de prueba coinciden con las originales. Ninguna permite evaluar a la vez por Elo y hojas, por lo que la prueba fija no respalda conclusiones por nivel competitivo. Conservarla y definir por separado una prueba complementaria con series reservadas antes de consultar sus resultados. Cuatro decisiones de entrenamiento conservaron solo la parte compatible con sus máscaras. El piloto condiciona la segunda acción a la primera. Si esta falta, la fila puede contribuir al valor, pero no a la política.
+
+La exportación local es `data/exports/vgc-replay-1-gen9championsvgc2026regmc-1797545310295.jsonl`. Sus archivos adjuntos añaden los sufijos `.split.json` y `.audit.json`. Contienen las particiones, los recuentos y las huellas SHA-256. El lector JSONL procesa una sala cada vez. La auditoría tardó 14,03 s con un pico de 42,7 MiB en Python. No incluye la acumulación de tensores del entrenamiento. Última verificación con 29 pruebas de Python en test_replays.py y test_sim.py y 6 de Node en tests/meta/dataset.test.cjs.
+
+Se verificó la copia final `data/backups/mc1000-20261217.sqlite` con 1.032 salas y 1.031 observaciones. Integridad y claves externas correctas, sin pérdida de filas frente a la copia de 983 válidas. Importador y capturador detenidos. Descargas en pausa. Los cursores permiten continuar sin repetir salas.
+
+### Piloto de M-C del 17/12/2026
+
+El informe local `checkpoints/pilot-gen9championsvgc2026regmc-20261217/report.json` y el archivo `pilot.pt` confirman una ejecución de ocho épocas. Se usó una exportación anterior de 8 salas, con dos series con hojas, una para entrenar y otra para evaluar. De 3.510 decisiones de entrenamiento, 3.461 eran simuladas y 49 reales. El piloto ganó 6 de 40 partidas contra el heurístico (15 %), con 0 acciones rechazadas en 341 decisiones. Esta prueba demuestra que el proceso funciona. Mantener el rival por reglas hasta disponer de una mejora reproducible.
 
 ## Anexo · Evidencias de la primera sesión y pruebas de captura
 

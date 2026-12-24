@@ -72,7 +72,7 @@ consume CPU. Los equipos ya cumplen las restricciones porque salen del generador
 el agente aprende con información oculta (objeto/movimientos del rival se infieren), que es el caso más difícil y el que
 cubre el plan para *Closed Team Sheets*.
 
-**D-11 · Observación: 12 tokens (6 propios + 6 rivales) + campo, vector plano de 929 floats.** Cada token lleva 9 *ids*
+**D-11 · Observación: 12 tokens (6 propios + 6 rivales) + campo, vector plano de 929 floats.** (Desde el 24/12/2026 la versión 2 añade 139 valores al final, véase la tarea 36 en [ia-vgc.md](ia-vgc.md#registro-de-cambios).) Cada token lleva 9 *ids*
 (especie, objeto, habilidad, 4 movimientos, teratipo, último movimiento; vocabularios volcados del Dex de Showdown) y 66 features
 continuas (PS, estado, boosts, tipos actuales, stats base, flags de información conocida, velocidad efectiva, **daño esperado
 de cada movimiento propio sobre cada rival activo**). El tracker (`sim/tracker.py`) reconstruye el estado público desde el

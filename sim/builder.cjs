@@ -61,60 +61,147 @@ function index(pool, dex) {
   return {sets, count, pair, byStyle, total: pool.length};
 }
 
-function parseMessage(message, state, dex, team, selected, vocabulary = []) {
+// Funciones que se piden por su nombre en español o en inglés: basta con que las cubra un miembro.
+const NEEDS = [
+  {label: 'Sorpresa (Fake Out)', words: ['sorpresa', 'fake out'], moves: ['fakeout']},
+  {label: 'redirección (Señuelo o Polvo Ira)', words: ['redireccion', 'senuelo', 'follow me', 'polvo ira', 'rage powder'], moves: ['followme', 'ragepowder']},
+  {label: 'Intimidación', words: ['intimidacion', 'intimidate'], abilities: ['intimidate']},
+  {label: 'Vastaguardia (Wide Guard)', words: ['vastaguardia', 'wide guard'], moves: ['wideguard']},
+  {label: 'Viento Afín', words: ['viento afin', 'tailwind'], moves: ['tailwind']},
+  {label: 'Espacio Raro', words: ['espacio raro', 'trick room'], moves: ['trickroom']},
+  {label: 'control de velocidad', words: ['control de velocidad', 'controlar la velocidad'], moves: Object.keys(SPEED_CONTROL)},
+  {label: 'prioridad', words: ['prioridad', 'ataques prioritarios'], moves: PRIORITY},
+];
+const TYPES = {normal: 'Normal', fuego: 'Fire', agua: 'Water', planta: 'Grass', electrico: 'Electric', hielo: 'Ice', lucha: 'Fighting', veneno: 'Poison', tierra: 'Ground',
+  volador: 'Flying', psiquico: 'Psychic', bicho: 'Bug', roca: 'Rock', fantasma: 'Ghost', dragon: 'Dragon', siniestro: 'Dark', acero: 'Steel', hada: 'Fairy'};
+const MEGAS = 'Megas';                 // exclusión especial: ningún objeto de megaevolución
+const isMega = (dex, set) => Boolean(dex.items.get(set.item).megaStone);
+const covers = (need, set) => (need.moves || []).some(m => set.moves.map(id).includes(m)) || (need.abilities || []).includes(id(set.ability));
+
+/** Cambia cada Pokémon nombrado por una marca #n#. Entre varias formas gana la que se nombra, la del equipo y la más usada. */
+function markNames(text, dex, team, weight) {
+  const found = [], bases = new Map();
+  for (const sp of dex.species.all()) {
+    if (!sp.exists || sp.num <= 0 || sp.isMega || sp.battleOnly) continue;
+    const base = plain(sp.baseSpecies).replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!bases.has(base)) bases.set(base, []);
+    bases.get(base).push(sp);
+  }
+  let marked = ' ' + text.replace(/[^a-z0-9#]+/g, x => /[,;.]/.test(x) ? ' , ' : ' ') + ' ';
+  const present = team.map(s => dex.species.get(s.species).name);
+  for (const base of [...bases.keys()].sort((a, b) => b.length - a.length)) {
+    if (base.length < 3 || !marked.includes(' ' + base + ' ')) continue;
+    const forms = bases.get(base), named = forms.filter(sp => sp.forme && marked.includes(' ' + plain(sp.forme).replace(/[^a-z0-9]+/g, ' ') + ' '));
+    const best = (named.length ? named : forms).map(sp => ({name: sp.name, v: (present.includes(sp.name) ? 1000 : 0) + weight(sp.name)})).sort((a, b) => b.v - a.v)[0].name;
+    marked = marked.split(' ' + base + ' ').join(` #${found.length}# `);
+    if (named.length) for (const sp of named) marked = marked.replace(new RegExp(`(#${found.length}#) (de )?${plain(sp.forme).replace(/[^a-z0-9]+/g, ' ')} `), '$1 ');
+    found.push(best);
+  }
+  const megas = [...marked.matchAll(/ mega #(\d+)#/g)].map(m => found[m[1]]);
+  return {megas, marked: marked.replace(/ mega (#\d+#)/g, ' $1').replace(/\s+/g, ' '), found};
+}
+
+/**
+ * Interpreta la petición. `state` son las restricciones que se conservan entre mensajes. `ask` es lo que se pide solo
+ * ahora: añadir, sustituir, otro set, funciones y resistencias. `clear` indica si se entendió algo.
+ */
+function parseMessage(message, state, dex, team, selected, weight = () => 0) {
   const text = plain(message);
-  const understood = [];
+  const {marked, found, megas} = markNames(text, dex, team, weight);
+  const understood = [], present = [], ask = {add: [], swap: [], retune: [], needs: [], resist: [], bulk: false, megas, protect: []};
   const next = {...state, keep: [...(state.keep || [])], threats: [...(state.threats || [])], exclude: [...(state.exclude || [])], avoid: [...(state.avoid || [])]};
   const species = team.map(s => dex.species.get(s.species).name);
-  const mentioned = name => {
-    const words = plain(name).split('-')[0];
-    return words.length > 2 && new RegExp('(^|[^a-z])' + words.replace(/[^a-z0-9 ]/g, '') + '($|[^a-z])').test(text);
-  };
+  const LIST = '((?:(?:a|al|un|una|el|la|mi|otro|y|e|o|ni|,) )*#\\d+#(?: (?:(?:a|al|un|una|el|la|mi|y|e|o|ni|,) )*#\\d+#)*)';
+  const listed = part => [...part.matchAll(/#(\d+)#/g)].map(m => found[m[1]]);
+  const after = verbs => [...marked.matchAll(new RegExp(` (?:${verbs}) ${LIST}`, 'g'))].flatMap(m => listed(m[1]));
+  const merge = (list, names) => { for (const n of names) if (!list.includes(n)) list.push(n); };
+  const free = names => { for (const key of ['exclude', 'avoid']) next[key] = next[key].filter(n => !names.includes(n)); };
+
+  // Sustituir: «cambia A por B», «pon B en lugar de A».
+  const one = '(?:(?:a|al|un|una|el|la|mi) )*#(\\d+)#';
+  const swaps = [...marked.matchAll(new RegExp(` (?:cambia|cambiar|cambiame|sustituye|sustituir|reemplaza|reemplazar) ${one} por ${one}`, 'g'))].map(m => [found[m[1]], found[m[2]]])
+    .concat([...marked.matchAll(new RegExp(` ${one} (?:en lugar de|en vez de) ${one}`, 'g'))].map(m => [found[m[2]], found[m[1]]]));
+  for (const [out, into] of swaps) {
+    free([into]);
+    if (species.includes(into)) present.push(`${into} ya está en el equipo.`);
+    else if (species.includes(out)) { ask.swap.push([out, into]); next.keep = next.keep.filter(k => k !== out); understood.push(`Cambiar ${out} por ${into}.`); }
+    else { ask.add.push(into); understood.push(`${out} no está en el equipo. Añadir ${into}.`); }
+  }
+  const swapped = swaps.flat();
+
   // Mantener: «mantén/conserva/quédate con …», «estos dos», «los dos primeros».
-  const known = [...new Set([...species, ...vocabulary])];
-  if (/\b(manten|mantener|mantengo|conserva|conservar|quedate con|deja|fija|fijar)\b/.test(text)) {
-    let keep = known.filter(mentioned).filter(n => !new RegExp('\\b(sin|quita|quitar|no quiero|elimina|fuera|contra)\\s+(a\\s+)?' + plain(n).split('-')[0] + '\\b').test(text));
-    const n = /\b(estos|los|las)\s+(dos|2)\b/.test(text) ? 2 : /\b(estos|los|las)\s+(tres|3)\b/.test(text) ? 3 : /\b(estos|los|las)\s+(cuatro|4)\b/.test(text) ? 4 : 0;
+  const KEEP = 'manten|mantener|mantengo|conserva|conservar|quedate con|deja|fija|fijar';
+  if (new RegExp(` (?:${KEEP}) `).test(marked)) {
+    let keep = after(KEEP);
+    const n = / (estos|los|las) (dos|2) /.test(marked) ? 2 : / (estos|los|las) (tres|3) /.test(marked) ? 3 : / (estos|los|las) (cuatro|4) /.test(marked) ? 4 : 0;
     if (!keep.length && n) {
       const chosen = Array.isArray(selected) && selected.length === n ? selected : [...Array(n).keys()];
       keep = chosen.map(i => species[i]).filter(Boolean);
     }
-    if (keep.length) { next.keep = keep; understood.push('Mantener: ' + keep.join(', ') + '.'); }
+    if (keep.length) { next.keep = [...new Set(keep)]; free(keep); understood.push('Mantener: ' + next.keep.join(', ') + '.'); }
   }
   // Exclusiones: «sin X», «quita X», «no quiero X».
-  const all = known;
-  for (const name of all) {
-    const p = plain(name);
-    if (new RegExp(`\\b(sin|quita|quitar|no quiero|elimina|fuera)\\s+(a\\s+)?${p.replace(/[^a-z0-9 ]/g, '')}\\b`).test(text) && !next.exclude.includes(name)) {
-      next.exclude.push(name);
-      next.keep = next.keep.filter(k => k !== name);
-      understood.push('Excluir: ' + name + '.');
-    }
+  const out = after('sin|quita|quitar|quitame|saca|sacar|no quiero|no uses|no me gusta|elimina|eliminar|fuera').filter(n => !swapped.includes(n));
+  for (const name of new Set(out)) {
+    merge(next.exclude, [name]);
+    next.keep = next.keep.filter(k => k !== name);
+    understood.push('Excluir: ' + name + '.');
   }
-  // Amenazas («contra lluvia», «cruce contra sol») y estilo propio («equipo de lluvia», «estilo espacio raro»).
+  if (/ (sin|no quiero|quita|quitar) (las |la |ninguna )?(megas?|megaevolucion|megaevoluciones) /.test(marked)) { merge(next.exclude, [MEGAS]); understood.push('Sin megaevoluciones.'); }
+  // Amenazas por arquetipo («contra lluvia») o por Pokémon («me gana X»).
+  const AGAINST = 'contra|frente a|cruce con|cruce contra|counter|counter de|para ganar a|ganar a|frenar|parar|me gana|me ganan|me gana siempre|me ganan siempre|siempre me gana|me cuesta|me cuestan|pierdo con|sufro con|problemas con|miedo a';
   for (const [key, threat] of Object.entries(THREATS)) {
-    for (const word of threat.words) {
-      if (new RegExp(`\\b(contra|frente a|cruce con|cruce contra|counter|para ganar a)\\s+(el |la |los |las |equipos de )?${word}\\b`).test(text)) {
-        if (!next.threats.includes(key)) next.threats.push(key);
-        understood.push('Amenaza: ' + threat.label + '.');
-        break;
-      }
-    }
+    if (!threat.words.some(w => new RegExp(` (?:${AGAINST}) (?:el |la |los |las |equipos de )?${w} `).test(marked))) continue;
+    merge(next.threats, [key]);
+    understood.push('Amenaza: ' + threat.label + '.');
   }
   for (const [key, words] of Object.entries(STYLES)) {
-    if (words.some(w => new RegExp(`\\b(estilo|equipo de|juega|jugar con|basado en|arquetipo)\\s+(el |la )?${w}\\b`).test(text))) {
+    if (words.some(w => new RegExp(` (estilo|equipo de|juega|jugar con|basado en|arquetipo) (el |la )?${w} `).test(marked))) {
       next.style = key; understood.push('Estilo: ' + (key === 'balanced' ? 'equilibrado' : THREATS[key].label) + '.');
     }
   }
-  const rival = all.find(name => new RegExp(`\\bcontra\\s+${plain(name).replace(/[^a-z0-9 ]/g, '')}\\b`).test(text));
-  if (rival && !next.threats.includes('species:' + rival)) { next.threats.push('species:' + rival); understood.push('Amenaza: ' + rival + '.'); }
-  if (/\b(mas rapido|velocidad|mas veloz|rapidez)\b/.test(text)) { next.speed = 'fast'; understood.push('Priorizar velocidad.'); }
-  if (/\b(mas lento|lento|espacio raro propio)\b/.test(text) && !/contra/.test(text)) { next.speed = 'slow'; understood.push('Priorizar equipo lento.'); }
-  if (/\b(olvida|borra|reinicia|limpia)\b.*\b(amenazas|restricciones|todo)\b/.test(text)) {
+  const rivals = after(AGAINST);
+  for (const name of new Set(rivals)) { merge(next.threats, ['species:' + name]); understood.push('Amenaza: ' + name + '.'); }
+  // Otro set para un miembro: «otro objeto para X», «cambia los ataques de X».
+  const PART = 'objeto|item|ataques?|movimientos?|set|naturaleza|habilidad|reparto|evs';
+  for (const m of marked.matchAll(new RegExp(` (?:otro|otra|otros|otras|cambia|cambiar|cambiale|mejora|mejorar|ajusta) (?:(?:el|la|los|las) )?(${PART}) (?:(?:de|del|a|al|para|en) )*#(\\d+)# `, 'g'))) {
+    const name = found[m[2]], part = /objeto|item/.test(m[1]) ? 'objeto' : /ataque|movimiento/.test(m[1]) ? 'ataques' : 'set';
+    if (species.includes(name)) { ask.retune.push({name, part}); understood.push(`Buscar ${part === 'ataques' ? 'otros ataques' : 'otro ' + part} para ${name}.`); }
+    else present.push(`${name} no está en el equipo.`);
+  }
+  // Añadir: «añade X», «quiero un equipo de sol con X».
+  const add = after('anade|anadir|anademe|agrega|agregar|mete|meter|incluye|incluir|pon|poner|ponme|usa|usar|quiero|quiero usar|quiero jugar con|me gustaria|me gustaria usar|me gustaria tener|tener|con|jugar con|juega con')
+    .filter(n => !out.includes(n) && !rivals.includes(n) && !swapped.includes(n) && !next.keep.includes(n) && !ask.retune.some(r => r.name === n));
+  for (const name of new Set(add)) {
+    free([name]);
+    if (species.includes(name)) { present.push(`${name} ya está en el equipo.`); ask.protect.push(name); }
+    else { ask.add.push(name); understood.push(`Añadir ${name}.`); }
+  }
+  // Funciones, resistencias y ritmo.
+  const styled = next.style !== (state.style || '');
+  for (const need of NEEDS) {
+    if (need.words.some(w => marked.includes(` ${w} `) && !new RegExp(` (?:${AGAINST}|sin|quita|no quiero) (?:el |la )?${w} `).test(marked)) && !(styled && need.label === 'Espacio Raro') && !(styled && need.label === 'Viento Afín')) {
+      const owner = team.find(s => covers(need, s));
+      if (owner) { const name = dex.species.get(owner.species).name; present.push(`${name} ya aporta ${need.label}.`); ask.protect.push(name); }
+      else { ask.needs.push(need); understood.push('Buscar ' + need.label + '.'); }
+    }
+  }
+  for (const m of marked.matchAll(/ (?:resista|resistan|resistente a|resistentes a|resistencia a|inmune a|aguante|aguanten|debil a|debilidad a|contra ataques de|contra el tipo|contra tipo) (?:(?:los|las|el|la|al|ataques|de|tipo) )*([a-z]+) /g)) {
+    if (TYPES[m[1]]) { ask.resist.push(TYPES[m[1]]); understood.push(`Buscar resistencia al tipo ${m[1].replace('electrico', 'eléctrico').replace('psiquico', 'psíquico').replace('dragon', 'dragón')}.`); }
+  }
+  if (/ (mas defensivo|mas defensiva|mas resistente|mas aguante|que aguante mas|mas bulky) /.test(marked)) { ask.bulk = true; understood.push('Priorizar aguante.'); }
+  if (/ (mas rapido|mas veloz|rapidez|mas velocidad|velocidad) /.test(marked) && !marked.includes(' control de velocidad ')) { next.speed = 'fast'; understood.push('Priorizar velocidad.'); }
+  if (/ (mas lento|lento|espacio raro propio) /.test(marked) && !/ contra /.test(marked)) { next.speed = 'slow'; understood.push('Priorizar equipo lento.'); }
+  if (/ (olvida|borra|reinicia|limpia) .*(amenazas|restricciones|todo) /.test(marked)) {
     Object.assign(next, {threats: [], exclude: [], avoid: [], style: '', speed: ''}); understood.push('Restricciones reiniciadas.');
   }
-  if (!understood.length) understood.push('No identifiqué cambios concretos: propongo mejoras con las restricciones actuales.');
-  return {state: next, understood};
+  const general = / (mejora|mejorar|mejoralo|mejores|completa|completalo|completar|propon|proponme|sugiere|sugerencia|sugerencias|otra|otras|otro|alternativa|alternativas|recomienda|recomiendame|ayudame|cambia algo|equipo) /.test(marked);
+  const clear = understood.length > 0 || (general && !present.length);
+  // Lo que ya se cumple se dice. Si no se pidió nada más, el equipo no se toca.
+  const reply = present.length ? present.join(' ') : '';
+  if (understood.length) understood.push(...present);
+  if (!understood.length) understood.push('Mejoras generales con las restricciones actuales.');
+  return {state: next, understood, ask, clear, reply};
 }
 
 /** Representantes de cada amenaza en la colección: especies con las habilidades o movimientos del arquetipo. */
@@ -238,16 +325,20 @@ function withStats(idx, stats, validator, dex, limit = 80) {
   return extra;
 }
 
-function fill(format, dex, idx, base, threats, state, banned, stats = null) {
+function fill(format, dex, idx, base, threats, state, banned, stats = null, ask = {}) {
   const team = base.map(s => ({...s}));
+  const {needs = [], resist = [], bulk = false} = ask, noMegas = state.exclude.includes(MEGAS);
   const validator = showdown.forFormat(format).TeamValidator.get(format);
   while (team.length < 6) {
     const used = new Set(team.map(s => dex.species.get(s.species).baseSpecies));
     const candidates = [];
+    const missing = needs.filter(n => !team.some(s => covers(n, s)));
+    const soft = resist.filter(t => !team.slice(base.length).some(s => effectiveness(dex, t, dex.species.get(s.species)) < 1));
     for (const [name, sets] of idx.sets) {
       const sp = dex.species.get(name);
       if (used.has(sp.baseSpecies) || banned.includes(name) || state.exclude.includes(name) || state.avoid.includes(name)) continue;
-      for (const set of sets.slice(0, 3)) {
+      for (const set of sets.slice(0, missing.length ? 6 : 3)) {
+        if (noMegas && isMega(dex, set)) continue;
         let score = 2.5 * synergy(idx, name, team, dex) + (threats.length ? 1.5 * threats.reduce((s, t) => s + matchup(dex, set, t), 0) / threats.length : 0);
         if (stats) {        // uso real y compañeros habituales según Smogon
           const usageName = meta.usage(stats, name) ? name : dex.species.get(name).name;
@@ -255,6 +346,9 @@ function fill(format, dex, idx, base, threats, state, banned, stats = null) {
           if (team.length) score += 1.5 * team.reduce((a, m) => a + meta.teammate(stats, dex.species.get(m.species).name, usageName), 0) / team.length;
         }
         if (state.style) score += 2 * (idx.byStyle.get(state.style + '|' + name) || 0) / Math.max(1, idx.count.get(name) || 1) + styleFit(dex, set, state.style);
+        score += 4 * missing.filter(n => covers(n, set)).length;
+        for (const t of soft) { const e = effectiveness(dex, t, sp); score += e < 1 ? 4 + (1 - e) : 0; }
+        if (bulk) score += (sp.baseStats.hp + sp.baseStats.def + sp.baseStats.spd - 260) / 80;
         if (state.speed === 'fast') score += sp.baseStats.spe / 150;
         if (state.speed === 'slow') score += (100 - sp.baseStats.spe) / 150;
         // Evita acumular la misma debilidad frente a los tipos de la amenaza.
@@ -370,6 +464,45 @@ function explain(format, dex, idx, alt, kept, threats, beforeScore, afterScore) 
   return {synergy: synergyNotes, speed: speedNotes, damage: damageNotes};
 }
 
+const HELP = 'No he entendido qué quieres cambiar, así que no he tocado el equipo. Prueba con «añade Rillaboom», «cambia a X por Y», «sin X», «me gana X», '
+  + '«otro set para X», «quiero Sorpresa», «que resista hielo», «más rápido», «sin megas» o «mejora el equipo».';
+
+/** Cambios pedidos por su nombre: solo se toca lo necesario. Dos opciones con distinto set o distinto miembro que sale. */
+function directChanges(dex, idx, validator, team, state, ask, setsOf, threats, stats) {
+  const nameOf = s => dex.species.get(s.species).name, sig = s => JSON.stringify([id(s.item), id(s.ability), s.moves.map(id).sort()]);
+  let options = [{team, base: team}];
+  const branch = make => { options = options.flatMap(make).filter(o => legal(validator, o.team)).slice(0, 12); };
+  const replace = (o, i, set) => ({team: o.team.map((s, j) => j === i ? {...set} : s), base: o.base.filter(s => s !== o.team[i])});
+  for (const [out, into] of ask.swap) branch(o => setsOf(into).slice(0, 10).map(set => replace(o, o.team.findIndex(s => nameOf(s) === out), set)));
+  const parts = {objeto: s => id(s.item), ataques: s => s.moves.map(id).sort().join(), set: sig};
+  for (const {name, part} of ask.retune) branch(o => {
+    const i = o.team.findIndex(s => nameOf(s) === name);
+    if (i < 0) return [];
+    const listed = part !== 'set' && stats ? meta.variants(stats, o.team[i], part) : [];
+    return [...listed, ...setsOf(name)].filter(s => parts[part](s) !== parts[part](o.team[i])).slice(0, 10).map(set => replace(o, i, set));
+  });
+  for (const name of ask.add) branch(o => {
+    if (o.team.length < 6) return setsOf(name).slice(0, 10).map(set => ({team: [...o.team, {...set}], base: o.base}));
+    // Sale quien peor cubre las amenazas o, sin ellas, quien menos aparece junto al resto.
+    const fresh = [...ask.add, ...ask.swap.map(x => x[1])];
+    return o.team.map((s, i) => ({i, name: nameOf(s), v: threats.length ? threats.reduce((a, t) => a + matchup(dex, s, t), 0) : synergy(idx, nameOf(s), o.team.filter(x => x !== s), dex)}))
+      .filter(r => ![...state.keep, ...ask.protect].includes(r.name) && !fresh.includes(r.name)).sort((a, b) => a.v - b.v)
+      .flatMap(r => setsOf(name).slice(0, 10).map(set => replace(o, r.i, set)).filter(x => legal(validator, x.team)).slice(0, 1));
+  });
+  return options.slice(0, 2);
+}
+
+/** Diferencias legibles entre dos sets de la misma especie. */
+function setChanges(dex, old, now) {
+  const name = dex.species.get(now.species).name, out = [];
+  if (id(old.item) !== id(now.item)) out.push(`${name}: ${dex.items.get(old.item).name || 'sin objeto'} → ${dex.items.get(now.item).name || 'sin objeto'}.`);
+  if (id(old.ability) !== id(now.ability)) out.push(`${name}: ${dex.abilities.get(old.ability).name} → ${dex.abilities.get(now.ability).name}.`);
+  const gone = old.moves.filter(m => !now.moves.map(id).includes(id(m))), fresh = now.moves.filter(m => !old.moves.map(id).includes(id(m)));
+  if (fresh.length) out.push(`${name}: ${gone.map(m => dex.moves.get(m).name).join(', ')} → ${fresh.map(m => dex.moves.get(m).name).join(', ')}.`);
+  if (!out.length && JSON.stringify([old.evs, old.nature]) !== JSON.stringify([now.evs, now.nature])) out.push(`${name}: otro reparto de estadísticas.`);
+  return out;
+}
+
 function build(input) {
   const format = input && input.format;
   const rule = typeof format === 'string' && Object.hasOwn(rules.formats, format) ? rules.formats[format] : null;
@@ -396,34 +529,62 @@ function build(input) {
     throw new UserError(`El equipo actual no es legal en ${rule.label || format}: ${problems.slice(0, 2).join(' ')}`);
   }
   const message = typeof input.message === 'string' ? input.message.slice(0, 500) : '';
-  const parsed = parseMessage(message, state, dex, team, input.selected, [...idx.sets.keys()]);
-  const next = parsed.state;
+  const parsed = parseMessage(message, state, dex, team, input.selected,
+    name => (idx.count.get(name) || 0) / idx.total + (stats ? 5 * meta.usage(stats, name) : 0));
+  const next = parsed.state, ask = parsed.ask;
+  if (team.length && !parsed.clear) {
+    // Sin una petición reconocible no se toca el equipo.
+    return {format, state: {...next, packed: Teams.pack(team)}, understood: [], before: 0, alternatives: [], reply: parsed.reply ? parsed.reply + ' No he cambiado nada.' : HELP};
+  }
+  /** Sets legales de una especie: colección primero y set habitual del meta después. */
+  const setsOf = name => {
+    const list = [...(idx.sets.get(name) || [])];
+    if (!list.length && stats) {
+      const set = meta.standardSet(stats, name);
+      if (set && !TeamValidator.get(format).validateSet({...set, evs: {...set.evs}, ivs: {...set.ivs}, moves: [...set.moves]}, {})) { list.push(set); extra.add(name); }
+    }
+    if (ask.megas.includes(name)) return list.filter(s => isMega(dex, s));
+    return next.exclude.includes(MEGAS) ? list.filter(s => !isMega(dex, s)) : list;
+  };
+  for (const name of [...ask.add, ...ask.swap.map(x => x[1])]) if (!setsOf(name).length) throw new UserError(`No tengo ningún set legal de ${ask.megas.includes(name) ? 'Mega ' : ''}${name} en ${rule.label || format}. Puedes añadirlo a mano en el editor.`);
   // Si no hay equipo, se parte de los Pokémon fijados con su set más habitual.
   const present = team.map(s => dex.species.get(s.species).name);
-  for (const k of next.keep) if (!present.includes(k) && present.length < 6) { const set = idx.sets.get(k)?.[0]; if (set) { team.push({...set}); present.push(k); } }
+  for (const k of next.keep) if (!present.includes(k) && present.length < 6) { const set = setsOf(k)[0]; if (set) { team.push({...set}); present.push(k); } }
   const original = team;
-  team = team.filter(s => !next.exclude.includes(dex.species.get(s.species).name));
+  if (ask.add.length + team.length <= 6 && !ask.swap.length) {      // hay hueco: entra directamente
+    team = [...team, ...ask.add.map(n => ({...setsOf(n)[0]}))];
+    if (legal(validator, team)) ask.add = []; else team = original;
+  }
+  team = team.filter(s => !next.exclude.includes(dex.species.get(s.species).name) && !(next.exclude.includes(MEGAS) && isMega(dex, s)));
   const threats = next.threats.map(t => threatProfile(t, idx, dex));
   // Con equipo completo se cambian dos miembros no fijados: los que peor cubren la amenaza (o los dos últimos).
   // Con equipo parcial se completa a partir de lo que hay.
   let base = team;
-  if (team.length === 6) {
+  const direct = ask.add.length || ask.swap.length || ask.retune.length ? directChanges(dex, idx, validator, team, next, ask, setsOf, threats, stats) : null;
+  if (direct && !direct.length) throw new UserError(ask.retune.length ? `No tengo otro set legal con ese cambio para ${ask.retune.map(r => r.name).join(' ni ')}. Puedes ajustarlo a mano en el editor.`
+    : 'Ese cambio no da un equipo legal: puede repetir objeto, especie o superar el límite de restringidos. Prueba a quitar otro miembro.');
+  if (!direct && team.length === 6) {
     const free = team.map((s, i) => ({s, i, v: threats.length ? threats.reduce((a, t) => a + matchup(dex, s, t), 0) : -i}))
-      .filter(r => !next.keep.includes(dex.species.get(r.s.species).name)).sort((a, b) => b.v - a.v);
-    const drop = new Set(free.slice(-2).map(r => r.i));
+      .filter(r => ![...next.keep, ...ask.protect].includes(dex.species.get(r.s.species).name)).sort((a, b) => b.v - a.v);
+    // Una función o una resistencia se cubre cambiando un solo miembro.
+    const single = (ask.needs.length || ask.resist.length) && !threats.length;
+    const drop = new Set(free.slice(single ? -1 : -2).map(r => r.i));
     base = team.filter((_, i) => !drop.has(i));
   }
-  if (base.length >= 6) throw new UserError('Los seis miembros están fijados: libera alguno para proponer cambios.');
+  if (!direct && base.length >= 6 && original.length === 6) throw new UserError('Los seis miembros están fijados: libera alguno para proponer cambios.');
   const beforeScore = teamMatchup(dex, original.length === 6 ? original : base, threats);
+  const completed = d => d.team.length === 6 ? d.team : fill(format, dex, idx, d.team, threats, next, [], stats, ask);
   const alternatives = [];
   const dropped = original.filter(s => !base.includes(s)).map(s => dex.species.get(s.species).name);
   const banned = [...dropped];
   for (let k = 0; k < 2; k++) {
-    const result = fill(format, dex, idx, base, threats, next, banned, stats);
+    if (direct) { if (!direct[k]) break; base = direct[k].base; }
+    const result = direct ? completed(direct[k]) : fill(format, dex, idx, base, threats, next, banned, stats, ask);
     if (!result) break;
-    const added = result.slice(base.length);
+    const added = result.filter(s => !base.includes(s) && !base.some(b => Teams.pack([b]) === Teams.pack([s])));
+    if (!added.length) added.push(...result.filter(s => !original.some(o => dex.species.get(o.species).name === dex.species.get(s.species).name)));
     const keyNames = added.map(s => dex.species.get(s.species).name);
-    banned.push(keyNames[0]); // la segunda alternativa prescinde del primer añadido de la anterior
+    if (keyNames[0]) banned.push(keyNames[0]); // la segunda alternativa prescinde del primer añadido de la anterior
     if (alternatives.some(a => a.packed === Teams.pack(result))) continue;
     const afterScore = teamMatchup(dex, result, threats);
     const alt = {team: result, added, before: original.length === 6 ? original : base};
@@ -435,6 +596,10 @@ function build(input) {
       team: result, packed: Teams.pack(result), text: Teams.export(result).replace(/ +$/gm, '').trim(),
       added: keyNames, removed: original.map(s => dex.species.get(s.species).name).filter(n => !result.some(s => dex.species.get(s.species).name === n)),
       score: Math.round(afterScore * 10) / 10, explanations, analysis,
+      changes: result.flatMap(s => {
+        const old = original.find(o => dex.species.get(o.species).name === dex.species.get(s.species).name);
+        return old ? setChanges(dex, old, s) : [];
+      }),
       outside: added.map(s => dex.species.get(s.species).name).filter(n => extra.has(n)),
     });
   }

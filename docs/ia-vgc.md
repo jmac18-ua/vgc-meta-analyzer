@@ -64,7 +64,7 @@ De las diez salas de prueba, solo cuatro series aportaron etiquetas. El 100 % de
 ## 4. Representar el problema y elegir acciones
 
 1. El [seguidor de estado](../vgc_ai/sim/tracker.py) interpreta mensajes de Showdown desde la perspectiva de un lado. Registra posiciones, especies, PS, movimientos y efectos conocidos.
-2. El [codificador](../vgc_ai/sim/obs.py) transforma ese estado en doce representaciones de Pokémon y una del campo. Los identificadores de especie, objeto, habilidad, tipos y movimientos se transforman en vectores aprendidos. Se combinan con variables numéricas. El vocabulario debe coincidir entre entrenamiento y servicio.
+2. El [codificador](../vgc_ai/sim/obs.py) transforma ese estado en doce representaciones de Pokémon y una del campo. Los identificadores de especie, objeto, habilidad, tipos y movimientos se transforman en vectores aprendidos. Se combinan con variables numéricas. Desde la versión 2 incluye diez efectos temporales por Pokémon y los turnos que quedan de clima, campo, Espacio Raro, Viento Afín y pantallas. Si un objeto rival desconocido puede alargar un efecto, se dan el mínimo y el máximo. Cada versión empieza con el contenido exacto de la anterior, así que una red antigua recorta el vector y recibe lo mismo que al entrenarse. El vocabulario debe coincidir entre entrenamiento y servicio.
 3. La [red de política y valor](../vgc_ai/train/model.py) usa por defecto un Transformer de dos capas, cuatro cabezas de atención y dimensión 96. La atención relaciona miembros y campo. Una salida estima el valor de la posición y otras puntúan la selección inicial y las jugadas.
 4. Las [máscaras legales](../vgc_ai/sim/actions.py) descartan opciones imposibles según la petición del turno. Al seleccionar equipo se eligen cuatro miembros ordenados sin repetición. En combate se elige primero la acción del puesto A y después la del B condicionada a la primera.
 
@@ -85,7 +85,7 @@ De las diez salas de prueba, solo cuatro series aportaron etiquetas. El 100 % de
 - La [búsqueda MCTS](../vgc_ai/agents/mcts.py) explora continuaciones con un modelo simplificado del combate y distintas hipótesis sobre el rival. Su coste y sus aproximaciones deben medirse. Puede actuar como rival o generar decisiones para enseñar a una red.
 - La **imitación** entrena la política para asignar probabilidad a las acciones conocidas. El [piloto](../vgc_ai/train/pilot.py) combina esa pérdida con el error cuadrático del valor estimado frente al resultado. Una decisión puede aportar información de valor aunque falte la primera acción necesaria para supervisar la segunda.
 - Las **correcciones del jugador** son imitación con otra fuente. Tras una práctica, el jugador indica qué debió hacer la red en una decisión concreta. [teach.py](../vgc_ai/data/teach.py) reconstruye lo que la red había visto hasta ese instante y usa la jugada corregida como etiqueta. Las jugadas propias del jugador pueden añadirse como ejemplos con menos peso.
-- El **autojuego con [PPO](../vgc_ai/train/ppo.py)** ajusta una política a partir de resultados obtenidos al jugar. Se exploró en Reg. G. El segundo piloto de M-C se entrenó por imitación. El ajuste posterior con MCTS como profesor sigue pendiente.
+- El **autojuego con [PPO](../vgc_ai/train/ppo.py)** ajusta una política a partir de resultados obtenidos al jugar. Se exploró en Reg. G. El segundo piloto de M-C se entrenó por imitación. El ajuste posterior con MCTS como profesor se probó dos veces y no se adoptó (32a y 32b). El autojuego en M-C está previsto en la tarea 37 del [plan](tareas-vgc.md).
 
 ### Experimento que cambió la decisión
 
@@ -112,19 +112,25 @@ Se disputaron 800 partidas en cinco enfrentamientos. Cada cruce incluyó 20 pare
 
 Con el mismo protocolo, la primera red ganó 11/160 contra el heurístico. La mejora emparejada fue de 18,75 puntos porcentuales. El 6/40 original corresponde a otra evaluación. Para tomar decisiones se usa la comparación emparejada. El heurístico se mantiene como referencia más fuerte. Desde el 23/12, la pantalla «Jugar» propone la red para poder enseñarle.
 
+**Cuidado con el sorteo (23/12).** La misma red ganó el 25,6 % al heurístico con las 20 parejas de equipos del 18/12 y el 10,6 % con otras 20. Al repetir las primeras se obtuvieron de nuevo 41 victorias de 160, así que la red y el código no cambiaron. Las cifras de la tabla solo permiten comparar redes con las mismas parejas y no miden su fuerza general. Los próximos ensayos usan 60.
+
+**Referencia vigente (23/12).** Las cifras de esta sección usan equipos que empezaban con la habilidad de su mega. Con los equipos corregidos y 60 parejas, la red gana el 15,2 % al heurístico y el 14,6 % a MCTS. Véase la tarea 35 en el registro.
+
 ### Enseñar con partidas propias
 
 1. Jugar desde **Jugar** contra la red neuronal y marcar los turnos dudosos. Durante la partida no se revela nada de la IA.
 2. Al terminar, elegir la jugada correcta. El simulador rechaza las combinaciones ilegales.
 3. Exportar con `npm run teach:export`. Se crea un JSONL por reglamento con red en `data/teaching/`, excluido de Git.
-4. Entrenar con `--teach`. Para continuar una red existente hay que usar su misma exportación y su mismo reparto:
+4. Entrenar y evaluar en un solo paso con [teach_trial.py](../vgc_ai/train/teach_trial.py):
 
 ```powershell
 $env:VGC_FORMAT = 'gen9championsvgc2026regmc'
-& $py -B -m vgc_ai.train.pilot --init "checkpoints/$run/pilot.pt" --real $file --manifest "$file.split.json" --real-weight 0.35 --teach $lecciones --teach-weight 0.1 --sim-train 200 --sim-eval 40 --epochs 2 --lr 0.0002 --bs 128 --out checkpoints/mc3-ensenada
+& $py -B -m vgc_ai.train.teach_trial --parent mc2-r35-20261218 --teach $lecciones --name mc3-ensenada
 ```
 
-5. Evaluar contra la versión anterior, el heurístico y MCTS antes de exportar a ONNX y cambiar el rival. Guardar una corrección no modifica la red que está jugando.
+El programa reajusta la red dos veces con los mismos datos, una con las correcciones y otra sin ellas (control). Después ambas y la anterior juegan contra el heurístico, y la enseñada también contra la anterior. Exige 60 correcciones para entrenar, 12 reservadas y 10 emparejamientos, y el panel muestra cuánto falta. `--rehearsal` prueba el circuito con menos, pero nunca adopta.
+
+5. Leer la decisión en `runs/teach/`. La regla está escrita en el código antes de ver resultados. Pide mejorar a la red anterior contra el heurístico, no quedar por debajo del control, no retroceder contra la anterior, conservar el ajuste a decisiones reales y no producir jugadas rechazadas. Exportar a ONNX y cambiar el rival sigue siendo un paso manual. Guardar una corrección no modifica la red que está jugando.
 
 El informe separa `correcciones_train` de `correcciones_reservadas`. La primera indica si la red memoriza lo enseñado y la segunda si lo aplica a otras parejas de equipos. Una corrección expresa el criterio del jugador, que también puede equivocarse. Por eso decide la evaluación en partidas y no el acierto sobre las correcciones.
 
@@ -170,6 +176,132 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 - **Aprendizaje transferible** — Describir en qué otros problemas se aplicaría y bajo qué condiciones.
 
 ## Registro de cambios
+
+### 24/12/2026 · Tarea 36 · La red puede ver efectos temporales y turnos restantes
+
+- **Motivo** — La observación indicaba que había lluvia o Viento Afín, pero no cuánto duraban, y no mencionaba Mofa, Otra Vez o Canto Mortal (hallazgo A5). Añadirlo obliga a entrenar de nuevo, por lo que se hace antes de la siguiente red base.
+- **Qué pesa en M-C** — En los 7.533 turnos de las 1.000 partidas reales hay alguna condición de campo activa en el 70 %, y algún efecto temporal sobre un Pokémon en el 3,5 %. Lo útil son sobre todo los contadores de clima, campo, Viento Afín y Espacio Raro.
+- **Cambio** — [tracker.py](../vgc_ai/sim/tracker.py) sigue Mofa, Otra Vez, Anulación, Golpe Mordaza, Anticura, Bostezo, Canto Mortal, confusión, Sustituto y Drenadoras, y cuenta los finales de turno desde que empieza cada condición. La observación pasa de 929 a 1.068 valores. `encode` da siempre la versión 2 y cada red usa la suya. El piloto guarda la versión y admite `--obs 1` para comparar con las mismas partidas.
+- **Información oculta** — Solo se usa el registro público y la petición propia. Un clima puesto por un rival de objeto desconocido queda entre 5 y 8 turnos hasta que se conoce el objeto o supera los cinco.
+- **Errores encontrados** — Relevo no transmitía las mejoras y Cambio de Cancha no intercambiaba las condiciones de cada lado. Corregidos, también para las redes anteriores en esas dos situaciones.
+- **Verificación** — [verify.py](../vgc_ai/sim/verify.py) contrasta ahora efectos y turnos con el estado interno de Showdown. No hubo discrepancias de efectos, turnos ni condiciones en 420 partidas con equipos de las colecciones de M-C y Reg. G, ni en 7.885 comprobaciones con equipos hechos para forzar efectos poco frecuentes. Tampoco hubo contadores incoherentes en las 1.000 partidas reales. Pruebas nuevas en `test_sim.py` y `test_serve.py`. El verificador avisa además de diferencias en los PS rivales de M-C (de un punto en los casos vistos), ya presentes antes, porque aplica el redondeo de Reg. G.
+- **Redes actuales** — Las primeras 929 posiciones son idénticas en 4.637 decisiones simuladas y reales. Los tres modelos publicados superan la comprobación de compatibilidad y `mc2-r35-20261218` repite exactamente 640 partidas de la referencia.
+- **Límites** — No se ha entrenado ninguna red para jugar con la versión 2, solo pruebas mínimas del circuito, así que no se sabe si mejora el juego. Lo medirá 32c. Quedan fuera Sellar, Afilafoco y los atrapamientos. La Ilusión sigue sin tratarse al descubrirse. La prueba del servidor web y la del bot no se ejecutaron porque faltan bibliotecas en Windows.
+- **Hallazgo pendiente** — La calculadora de daño de la IA por reglas ignora campos y pantallas. Hay un campo activo en el 42 % de los turnos reales. Corregirlo cambia al profesor, la referencia y una entrada de las redes actuales, de modo que se trata aparte en la tarea 41.
+- **Decisión** — Adoptar la observación para los próximos entrenamientos. La aplicación conserva sus redes.
+- **Aprendizaje transferible** — Contar antes de ampliar. Se iban a añadir efectos llamativos y los datos mostraron que importaban más los relojes. Al comparar evaluaciones hay que fijar también el sorteo de equipos. Con otro sorteo de 60 parejas, la misma red ganó el 19,6 % en lugar del 15,2 %, y al principio pareció un efecto del cambio. `suite.py` admite ahora `--schedule-seed`.
+
+### 23/12/2026 · Tarea 35 · Equipos corregidos y nueva referencia de M-C
+
+- **Cambio** — `SetSampler` elige la habilidad inicial según el uso de la forma base en Smogon, que publica cada mega como una especie aparte. Si falta ese dato, usa la primera habilidad legal. `sim/validate.js` rechaza ahora los equipos cuya habilidad Showdown tendría que cambiar, así que el error no puede volver por la generación, la exportación ni la evaluación.
+- **Datos** — `python -m vgc_ai.data.teams --repair` cambió 336 habilidades en la colección M-C, 127 en la muestra de evaluación M-C y 300 en la colección M-A. El resto de cada equipo es idéntico. Huella nueva de la evaluación, `6d9acb7b7dae`. Las colecciones anteriores se conservan en `data/pools/antes-35`.
+- **Verificación** — El validador rechazaba 184, 83 y 180 equipos de esas colecciones y ahora ninguno. Casos nuevos de generación y reparación en `tests/test_champions.py`. Reg. G no tenía errores y no cambia.
+- **Referencia nueva** — `mc2-r35-20261218`, con las semillas y sorteos ya usados. No hubo jugadas rechazadas.
+
+| Rival y sorteo | Antes | Con equipos corregidos | IC 95 % por parejas |
+|---|---:|---:|---:|
+| Heurístico, 20 parejas del 18/12 | 25,6 % | 29,4 % | 19,4–39,4 % |
+| MCTS, 20 parejas del 18/12 | 16,9 % | 14,4 % | 8,1–21,9 % |
+| Heurístico, 60 parejas de 32b | 17,9 % | 15,2 % | 10,8–20,2 % |
+| MCTS, 60 parejas de 32b | Sin medir | 14,6 % | 10,8–19,0 % |
+
+- **Efecto en 32b** — Al repetir esos cruces, las redes enseñadas por MCTS ganan el 19,9 % y las de control el 21,2 %. La ventaja de MCTS sobre el control pasa de +4,3 a −1,3 puntos (IC 95 % de −6,6 a 4,0). Las redes son las mismas y se entrenaron con los equipos antiguos.
+- **Límites** — Las redes aprendieron de partidas simuladas con el error y no se han vuelto a entrenar. La comparación de 32b con equipos corregidos es exploratoria. La colección guardada dentro de `data/vgc.db` no se ha reparado. Si se exporta, la validación la rechaza y hay que regenerarla.
+- **Decisión** — Adoptar los datos corregidos y usar la referencia de 60 parejas. No comparar porcentajes anteriores y posteriores a este cambio. La red en uso no cambia.
+- **Aprendizaje transferible** — Un error que afecta por igual a todos los grupos también puede favorecer a uno. Tras corregir los datos hay que repetir la comparación.
+
+### 23/12/2026 · Tarea 32b · Profesor MCTS con 1.000 partidas, mejora sin confirmar
+
+- **Cambio y fundamento** — Se repitió 32a con cinco veces más partidas, tres inicializaciones por grupo y 60 parejas de equipos, para distinguir una mejora real del azar del sorteo.
+- **Protocolo** — `mc3-mcts1000-20261223`, con 1.000 partidas etiquetadas por MCTS (200 iteraciones) y 1.000 del heurístico como control. Tasa 0,00003, hasta diez épocas, paciencia 2, semilla 2007 y sorteo 20261225. La regla de decisión es la de 32a, fijada antes de ver resultados. Fueron 480 partidas de la red anterior y 1.440 por cada uno de los otros tres cruces.
+- **Resultado** — Contra el heurístico, las redes enseñadas ganaron el 24,2 %, el control el 19,9 % y la anterior el 17,9 %. La mejora sobre la anterior fue de 6,3 puntos (IC 95 % de −0,3 a 12,8) y sobre el control de 4,3 (−0,6 a 9,6). Contra la red anterior ganaron el 51,3 % (44,2 a 58,6). La NLL real fue 1,556 frente a 1,570 del control. No hubo jugadas rechazadas. Con equipos de Viento Afín subieron del 14,3 % al 21,0 % (140 y 420 partidas). Entrenar y evaluar llevó 19 minutos, sin contar el etiquetado.
+- **Límites** — Las partidas simuladas y las de evaluación usan equipos con el error de la tarea 35. Al repetir los cruces con equipos corregidos, la ventaja sobre el control desaparece (véase 35). No se midió contra MCTS.
+- **Decisión** — No adoptar. No se cumplen dos de las cinco condiciones: la mejora sobre la anterior no excluye el cero y el enfrentamiento directo baja del 45 % en su límite inferior. La aplicación conserva la red anterior.
+- **Aprendizaje transferible** — Dos ensayos seguidos apuntaban en la misma dirección y relajar la regla habría adoptado una mejora que no se mantuvo al corregir los datos.
+
+### 23/12/2026 · Tarea 35 · Los Pokémon empezaban con la habilidad de su megaevolución
+
+- **Hallazgo** — Las estadísticas de Smogon asignan a cada Pokémon la habilidad de su megaevolución, y el generador de equipos la usa como habilidad inicial. Ocurre en 336 de las 343 megas de la colección M-C (184 de 200 equipos) y en 300 de las 310 de M-A. Charizard traía el sol y Gengar atrapaba al rival sin megaevolucionar. Reg. G no tiene megas y no está afectado. El validador no avisaba porque Showdown corrige la habilidad sobre el propio equipo y ese equipo corregido se descartaba.
+- **Cambio** — La práctica usa ahora la habilidad que asigna Showdown, la primera de la forma base, y guarda los equipos ya corregidos para poder reproducir la partida. Las partidas anteriores se reproducen con sus equipos originales.
+- **Verificación** — Caso nuevo en `tests/ai/champions-next.test.cjs` y una partida de M-C por la API, archivada y reproducida. Pasan las pruebas de práctica, revisión, enseñanza, copiloto y reglamentos.
+- **Límites** — La primera habilidad no siempre es la más usada. Este cambio no corregía los datos de entrenamiento y evaluación, que se arreglaron después (entrada anterior). Los resultados de M-A y M-C con partidas simuladas, incluidos 32a y 32b, arrastran el error.
+- **Decisión** — Adoptar en la práctica. Corregir los datos aparte, porque obliga a repetir la evaluación de referencia.
+- **Aprendizaje transferible** — Que un validador acepte un dato no significa que lo deje igual. Conviene comparar la entrada con lo que devuelve.
+
+### 23/12/2026 · Tarea 14 · Daño estimado durante la práctica
+
+- **Cambio y fundamento** — Cada botón de ataque indica el porcentaje de PS que puede quitar. `sim/estimate.cjs` calcula el daño con el simulador sobre una copia del combate. El mínimo supone un rival con la máxima inversión defensiva y la tirada más baja. El máximo, uno sin inversión y la más alta.
+- **Información usada** — Del rival solo cuenta lo visible: especie, PS en porcentaje, estado, modificadores y lo que haya revelado. Con Ilusión se calcula sobre el Pokémon que se ve. Los agentes no reciben esta estimación.
+- **Verificación** — Cuatro casos en `tests/ai/estimate.test.cjs`. Cambiar el reparto, el objeto o la habilidad ocultos no altera la cifra, y calcularla no modifica la partida ni su azar. En 100 partidas automáticas, el daño real quedó dentro del intervalo en 383 de 399 ataques de M-C (96,0 %) y en 264 de 273 de Reg. G (96,7 %), con un punto de margen por el redondeo. Tarda unos 6 ms por turno, con un p95 de 13 y 20 ms.
+- **Límites** — No cuenta críticos, objetos o habilidades sin revelar ni lo que ocurra antes del ataque. No cubre naturalezas que bajan la defensa. No estima el daño a tu compañero. «KO probable» puede fallar, por ejemplo ante Banda Focus. Tras corregir las habilidades (tarea 35), la cobertura en M-C pasó a 351 de 359 ataques (97,8 %).
+- **Decisión** — Adoptar. Las redes no cambian.
+- **Aprendizaje transferible** — Cuando falta un dato, un intervalo con supuestos explícitos informa mejor que una cifra única. Su cobertura se puede medir.
+
+### 23/12/2026 · Tarea 34a · La corrección señala jugadas que conviene revisar
+
+- **Cambio y fundamento** — Al ensayar la corrección costaba encontrar los fallos y, con el mismo Pokémon en ambos equipos, no se sabía a cuál se atacaba. `sim/teach.cjs` marca ahora con «Revisar» los ataques sin efecto por tipo y los dirigidos al propio compañero. La pantalla se abre en el primer turno marcado por el jugador o, si no hay, en el primer aviso. También distingue «tu» Pokémon del de la IA, muestra abierto lo que pasó después y permite avanzar a la siguiente decisión.
+- **Datos** — El aviso no se guarda, no crea lecciones y no llega al entrenamiento. Solo cuenta lo que el jugador corrige.
+- **Verificación** — Un caso nuevo en `tests/ai/teach.test.cjs`. Se guardó una corrección completa en el panel sobre una copia del archivo de enseñanza.
+- **Límites** — Solo detecta esos dos casos. No juzga objetivos, protecciones ni cambios. Un ataque al compañero puede ser intencionado. Los avisos pueden concentrar las correcciones en estos fallos y dejar otros sin señalar.
+- **Decisión** — Adoptar. Las redes no cambian.
+- **Aprendizaje transferible** — Una ayuda para etiquetar debe avisar solo de lo comprobable y dejar la decisión a la persona. Si sugiere la respuesta, los datos acaban reflejando la regla.
+
+### 23/12/2026 · Tarea 10b · La creación guiada entiende peticiones directas
+
+- **Cambio y fundamento** — Se probaron veinte peticiones corrientes en M-C. El asistente solo entendió tres y en las demás proponía igualmente cambiar dos Pokémon que nadie había mencionado. Ahora reconoce los nombres (también formas como «Ninetales de Alola») y las acciones de añadir, cambiar uno por otro, quitar, fijar, buscar otro objeto, ataques o set, cubrir una función (Sorpresa, redirección, Intimidación, Viento Afín…), resistir un tipo, ganar aguante o velocidad y prescindir de las megaevoluciones.
+- **Criterio** — Una petición concreta solo cambia lo necesario. Si no se entiende, o ya se cumple, se explica y el equipo no se toca. Los sets alternativos salen de la colección y de los objetos y ataques más usados en Smogon. Cada propuesta pasa el validador.
+- **Verificación** — Tres casos nuevos en `tests/ai/builder.test.cjs` para Reg. G y M-A, y las mismas veinte peticiones en M-C. Diecisiete producen el cambio pedido, una mejora general o una explicación y las tres restantes («que no use Protect», «¿por qué has elegido a…?» y «quiero ganar») reciben la ayuda. Comprobado en el panel.
+- **Límites** — Son reglas de texto y no un modelo de lenguaje. No interpreta preguntas ni nombres de movimientos u objetos concretos. Las peticiones de prueba las redactó el desarrollador.
+- **Decisión** — Adoptar. Las redes no cambian.
+- **Aprendizaje transferible** — Un asistente que no entiende debe decirlo. Proponer algo plausible en su lugar oculta el fallo y hace perder la confianza.
+
+### 23/12/2026 · Tarea 22 · Reanudación y datos fiables en el entrenamiento por refuerzo
+
+- **Cambio y fundamento** — Se corrigen cinco hallazgos de la [revisión de arquitectura](revision-arquitectura.md). Al reanudar PPO se recuperan el optimizador, el Elo, las ventanas de victorias y los contadores (A8). La entropía baja en un número fijo de actualizaciones aunque el entrenamiento no tenga fin (A9). El almacén S3 pagina y borra versiones antiguas (A10). Una carga de estadísticas fallida deja intacta la anterior y PostgreSQL no se queda con transacciones abiertas (A13). Los datos sin conexión ya no se anteponen a un mes real (A6).
+- **Verificación** — Una prueba por hallazgo. La de reanudación comprueba que continuar tras una parada da exactamente los mismos pesos que no haber parado. S3 se probó con un sustituto en memoria.
+- **Límites** — PostgreSQL, S3 y el clúster reales siguen sin probarse. No se ha vuelto a entrenar con PPO, así que las redes publicadas no cambian. Sigue abierto A5 (Mofa, Otra Vez, Sustituto y duración de climas no aparecen en la observación), que exige reentrenar.
+- **Decisión** — Adoptar.
+- **Aprendizaje transferible** — Guardar los pesos no basta para reanudar. La prueba útil compara el resultado con el de una ejecución sin interrupciones.
+
+### 23/12/2026 · Tarea 32a · Profesor MCTS, sin mejora demostrada
+
+- **Cambio y fundamento** — Se reajustó `mc2-r35-20261218` con 200 partidas nuevas etiquetadas por MCTS (200 iteraciones) y, como control, con otras 200 del heurístico con la misma semilla inicial. La hipótesis era que un profesor con búsqueda aportaría mejores decisiones.
+- **Protocolo** — Regla, tasa 0,00003, seis épocas como máximo, paciencia 2, semilla 1007 y 20 parejas nuevas de equipos (semilla 20261224) fijadas antes de ver resultados. Hubo 160 partidas por cruce. MCTS produjo 3.795 decisiones y el control 3.502. La validación simulada usa etiquetas del heurístico y favorece al control.
+- **Resultado** — Contra el heurístico, MCTS ganó el 16,3 %, el control el 12,5 % y la red anterior el 10,6 %. La mejora sobre la anterior fue de 5,6 puntos (IC 95 % de −1,3 a 13,1) y sobre el control de 3,8 (−3,8 a 10,6). Contra la red anterior ganó el 46,3 % (36,9 a 56,3). La NLL real fue 1,557 frente a 1,573 del control y 1,622 de la anterior. No hubo jugadas rechazadas. Duró 417 segundos, con un pico de 454 MB.
+- **Hallazgo** — El sorteo de 20 parejas desplaza mucho el resultado de una misma red (25,6 % y 10,6 %). Se repitió la evaluación del 18/12 y salió idéntica, lo que descarta una regresión. `teach_trial` usa desde ahora 60 parejas.
+- **Límites** — Una sola inicialización. El resultado no demuestra que MCTS no sirva. El efecto, si existe, es menor de lo que detecta esta muestra. No se midió contra MCTS, con Elo ni por arquetipos.
+- **Decisión** — No adoptar. La aplicación conserva la red anterior. Los pesos quedan en local para consulta.
+- **Aprendizaje transferible** — Antes de comparar versiones, conviene medir cuánto cambia el resultado de una misma versión al cambiar los casos de prueba. Esa variación indica cuántos casos hacen falta.
+
+### 23/12/2026 · Tarea 34a · Preparar el entrenamiento con correcciones
+
+- **Cambio y fundamento** — `teach_trial.py` reúne entrenamiento, control, partidas y decisión. El control separa lo que aportan las correcciones de lo que aporta entrenar más. El piloto incorpora `--patience`, que conserva la mejor época según la media de validación simulada y real. Las correcciones no intervienen en esa elección, porque favorecerían memorizarlas. Sin la opción, el piloto se comporta como antes. `suite.run` admite otra semilla de emparejamientos.
+- **Panel** — «Enseñar a la IA» muestra el avance hacia los mínimos y los motivos de corrección más repetidos. El panel y Python leen los mínimos y el reparto del mismo archivo, `vgc_ai/resources/teach.json`.
+- **Datos** — Ensayo con 160 lecciones sintéticas de 40 partidas y 23 correcciones reservadas. Seguían una regla arbitraria. No proceden del jugador ni representan buen juego.
+- **Verificación** — Con `--init` y `--teach` juntos, tasa 0,0002 y dos épocas, la NLL en las correcciones reservadas fue 2,95 frente a 4,46 del control. La red aprende la regla y la aplica a otros emparejamientos. En 24 partidas por cruce quedó por debajo del control contra el heurístico (8 % frente a 21 %) y ganó el 29 % a la red anterior. La regla la rechazó, como debía. No hubo jugadas rechazadas y duró 125 segundos.
+- **Ajuste de valores** — Repetir las partidas simuladas del piloto sobreajusta. Con la semilla original, la NLL del control empeoró en las cuatro épocas probadas, y con partidas nuevas mejoró en simuladas y reales. Quedan por defecto la semilla 1007, la tasa 0,00003 y hasta seis épocas con parada temprana. La comparación usó una sola inicialización y la validación, no partidas.
+- **Pruebas** — Casos de Python para la regla de decisión, la parada temprana y el reparto común con el panel. La prueba de la API cubre el resumen.
+- **Límites** — No hay red entrenada con correcciones reales. Los mínimos y umbrales se eligieron por criterio.
+- **Decisión** — Adoptar la herramienta. La tarea 34a sigue abierta hasta reunir correcciones.
+- **Aprendizaje transferible** — Obedecer al experto y mejorar el resultado son cosas distintas. Hay que medir ambas, y contra un control entrenado con el mismo esfuerzo.
+
+### 23/12/2026 · Daño en la transcripción
+
+- **Cambio y fundamento** — No hay animaciones entre turnos, así que la transcripción explica qué ocurrió. Indica el porcentaje de PS perdido o recuperado, lo que queda, la causa, la eficacia, los críticos, los golpes múltiples y los fallos o protecciones. Se muestran los dos últimos turnos durante el combate y cada turno completo al corregir.
+- **Información oculta** — Usa el registro público que recibe el jugador. Los PS del rival son los porcentajes visibles y nunca valores exactos.
+- **Verificación** — Dos casos nuevos en `tests/ai/practice-session.test.cjs`, uno de ellos con partidas completas en las que los PS de la transcripción coinciden con los del campo. Visto en el panel con una partida de M-C.
+- **Límites** — Son porcentajes redondeados. No cambian las redes, las opciones ni el formato de exportación.
+- **Decisión** — Adoptar.
+- **Aprendizaje transferible** — Quien corrige a un sistema necesita ver las consecuencias de cada acción con la misma precisión que el propio sistema.
+
+### 23/12/2026 · Importar equipos de Champions
+
+- **Cambio y fundamento** — Un equipo importado con «Floette» se rechazaba porque en Champions solo existe Floette-Eternal. Al normalizar, una forma base ausente se sustituye si el reglamento admite una única forma, y una megaevolución se convierte en la forma que lleva su megapiedra. Los avisos más comunes del validador se traducen e indican si otro reglamento del mismo simulador admite lo prohibido.
+- **Datos** — Assault Vest está en la lista de prohibiciones de M-C de Showdown. No aparece en ninguna de las 1.003 salas de M-C guardadas y sí en 11 de las 28 de M-D. La regla se mantiene.
+- **Verificación** — Caso nuevo en `tests/ai/champions-next.test.cjs` y pruebas de editor, constructor y colecciones de los tres reglamentos. Las colecciones y las redes no cambian.
+- **Límites** — Los avisos menos frecuentes de Showdown siguen en inglés.
+- **Decisión** — Adoptar.
+- **Aprendizaje transferible** — Antes de tratar un rechazo como un error, conviene contrastar la regla con datos reales. Un buen aviso distingue un nombre mal reconocido de algo no permitido.
 
 ### 23/12/2026 · Tarea 33 · Combate y corrección con acciones estructuradas
 

@@ -1,6 +1,10 @@
 """Generador de pools de equipos válidos (formato packed) a partir del meta de Smogon."""
 from __future__ import annotations
+import argparse
+import json
+import os
 import random
+from pathlib import Path
 
 from . import dex
 from .. import config
@@ -97,3 +101,37 @@ def generate_team(store, sid, rng, size=6, pool_top=60):
 
 def generate_pool(store: Store, sid: int, n: int = 200, seed: int = 0):
     return [(a, packed) for a, packed, _ in generate_teams(store, sid, random.Random(seed), n)]
+
+
+def repair(path: Path, seed: int = 35) -> int:
+    """Corrige una colección guardada cuyos Pokémon empiezan con la habilidad de su mega (35). No cambia nada más."""
+    data = json.loads(path.read_text(encoding="utf8"))
+    store = Store(read_only=True)
+    sid = store.latest_snapshot(data["format"], cutoff=data["cutoff"], month=data["month"])
+    if sid is None:
+        raise SystemExit(f"Faltan las estadísticas {data['month']} de {data['format']}")
+    sampler, rng, changed, teams = SetSampler(store, sid), random.Random(seed), 0, []
+    for arch, packed in data["teams"]:
+        mons = []
+        for mon in packed.split("]"):
+            part = mon.split("|")
+            name = part[1] or part[0]
+            own = (dex.species(name, sampler.dex_format) or {}).get("abilities") or []
+            if own and dex.to_id(part[3]) not in {dex.to_id(a) for a in own}:
+                part[3], changed = sampler.base_ability(name, rng), changed + 1
+            mons.append("|".join(part))
+        teams.append([arch, "]".join(mons)])
+    if any(showdown(data["format"], teams=[packed for _, packed in teams])):
+        raise ValueError("La colección corregida no es válida")
+    if changed:
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(dict(data, teams=teams), ensure_ascii=False), encoding="utf8")
+        os.replace(temp, path)
+    return changed
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="Corregir habilidades de mega en colecciones guardadas")
+    ap.add_argument("--repair", type=Path, nargs="+", required=True)
+    for target in ap.parse_args().repair:
+        print(target, repair(target), "habilidades corregidas")

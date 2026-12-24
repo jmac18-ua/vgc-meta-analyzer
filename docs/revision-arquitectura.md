@@ -119,6 +119,8 @@ El modelo entrenado y las cifras de `resultados.md` (60,3 %, etc.) se obtuvieron
 | A12 | Si el servidor no puede abrir la BD, desactiva la inferencia rival tragándose la excepción | `server.py:21-29` | L |
 | A13 | Con PostgreSQL no hay `rollback` tras un error ni `commit` tras lecturas: el ETL en `--watch` puede quedar bloqueado | `store.py:43-48` | L |
 
+**Estado (2026-12-23):** A6, A8, A9, A10 y A13 corregidos, con una prueba cada uno. A7, A11 y A12 se corrigieron antes (véase [modelo-b.md](modelo-b.md)). PostgreSQL y S3 reales siguen sin probarse. **24/12:** la parte de A5 sobre efectos y turnos restantes está resuelta en la observación (tarea 36 del [plan](tareas-vgc.md)). La calculadora sigue ignorando pantallas y campos (tarea 41).
+
 ### Analizador y frontend
 | ID | Problema | Dónde | Prueba |
 | :--- | :--- | :--- | :--- |

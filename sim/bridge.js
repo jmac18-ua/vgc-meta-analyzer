@@ -71,9 +71,13 @@ const handlers = {
     const mon = p => p && !p.fainted ? {name: p.name, species: p.species.name, hp: p.hp, maxhp: p.maxhp, status: p.status || '',
       boosts: {...p.boosts}, tera: p.terastallized || '', volatiles: Object.keys(p.volatiles),
       illusion: p.illusion ? {name: p.illusion.name, species: p.illusion.species.name} : null} : null;
-    const side = s => ({active: s.active.map(mon), conditions: Object.keys(s.sideConditions)});
+    // Turnos que faltan de cada efecto con duración (36).
+    const left = o => Object.fromEntries(Object.entries(o).filter(([, s]) => s.duration).map(([id, s]) => [id, s.duration]));
+    const side = s => ({active: s.active.map(mon), conditions: Object.keys(s.sideConditions), left: left(s.sideConditions),
+      effects: s.active.map(p => p && !p.fainted ? left(p.volatiles) : null)});
     out({id: m.id, ev: 'truth', turn: b.turn, weather: b.field.weather, terrain: b.field.terrain,
-      pseudo: Object.keys(b.field.pseudoWeather), p1: side(b.p1), p2: side(b.p2)});
+      pseudo: Object.keys(b.field.pseudoWeather), left: {weather: b.field.weatherState.duration || 0,
+        terrain: b.field.terrainState.duration || 0, ...left(b.field.pseudoWeather)}, p1: side(b.p1), p2: side(b.p2)});
   },
   ping() { out({ev: 'pong'}); },
 };

@@ -9,7 +9,7 @@ from vgc_ai.serve.policy import OnnxPolicy
 from vgc_ai.serve.server import create_app
 from vgc_ai.sim.actions import random_action
 from vgc_ai.sim.battle import Battle
-from vgc_ai.sim.obs import encode
+from vgc_ai.sim.obs import OBS_DIM, OBS_DIMS, encode
 from vgc_ai.train.model import PolicyValueNet, policy_step
 
 
@@ -28,7 +28,7 @@ def model_dir(tmp_path_factory):
 def test_onnx_matches_torch(model_dir):
     d, net = model_dir
     pol = OnnxPolicy(d, quantized=False)
-    obs = torch.rand(1, 929)
+    obs = torch.rand(1, OBS_DIM)
     obs[:, :108] = torch.randint(0, 19, (1, 108)).float()
     obs[:, 108::66] = 1.0
     with torch.no_grad():
@@ -38,11 +38,49 @@ def test_onnx_matches_torch(model_dir):
     assert np.abs(la.numpy() - la_o).max() < 1e-3 and abs(float(v) - float(v_o[0])) < 1e-3
 
 
+def test_models_of_both_observations_coexist(tmp_path):
+    """Una red anterior sigue sirviendo: lee el comienzo de la observación y su huella guardada no cambia (36)."""
+    from vgc_ai.serve.compat import fingerprint, verify
+    from vgc_ai.train.model import obs_version_of
+    from vgc_ai.train.neural_agent import load_net
+    old = fingerprint(1)
+    assert old["dim"] == OBS_DIMS[1] == 929 and "version" not in old and fingerprint()["dim"] == OBS_DIM
+    long = torch.rand(1, OBS_DIM)
+    long[:, :108] = torch.randint(0, 19, (1, 108)).float()
+    long[:, 108::66] = 1.0
+    changed = long.clone()
+    changed[:, OBS_DIMS[1]:] = 1 - changed[:, OBS_DIMS[1]:]
+    for version in OBS_DIMS:
+        torch.manual_seed(version)
+        net = PolicyValueNet(obs_version=version)
+        for p in net.parameters():
+            torch.nn.init.normal_(p, 0, 0.1) if p.dim() > 1 else None
+        state = net.eval().state_dict()
+        assert obs_version_of(state) == version and load_net({"state": state}).obs_version == version
+        out = tmp_path / str(version)
+        export(net, out, quantize=False)
+        report = verify(out)
+        assert report["ok"], report["checks"]
+        pol = OnnxPolicy(out, quantized=False)
+        assert pol.dim == OBS_DIMS[version]
+        a, b = (pol.forward1(x[0].numpy())[0] for x in (long, changed))
+        assert np.array_equal(a, b) == (version == 1)       # solo la nueva usa lo añadido
+        with torch.no_grad():
+            tokens, g, _ = net.trunk(long)
+            assert np.abs(net.logits_a(tokens, g).numpy() - a).max() < 1e-3
+    manifest = tmp_path / "2" / "manifest.json"
+    import json
+    m = json.loads(manifest.read_text("utf8"))
+    m["observation"]["effects"] = m["observation"]["effects"][::-1]
+    manifest.write_text(json.dumps(m), encoding="utf8")
+    assert not verify(tmp_path / "2")["ok"], "otro orden de efectos no es compatible"
+
+
 def test_quantized_close_and_fast(model_dir):
     d, net = model_dir
     q, f = OnnxPolicy(d, quantized=True), OnnxPolicy(d, quantized=False)
     assert q.quantized
-    obs = np.random.rand(929).astype(np.float32)
+    obs = np.random.rand(OBS_DIM).astype(np.float32)
     obs[:108] = np.random.randint(0, 19, 108)
     import time
     for _ in range(5):

@@ -16,6 +16,7 @@ from ..dist.checkpoints import CheckpointStore
 from ..dist.launcher import spawn_workers
 from .bc import collect, fit
 from .model import PolicyValueNet
+from .neural_agent import load_net
 from .ppo import Learner, PPOConfig
 from ..serve.compat import fingerprint
 
@@ -47,7 +48,7 @@ def main():
     version = 0
     if resume:
         ck = ckpts.load()
-        net.load_state_dict(ck["state"]); version = ck["version"]
+        net = load_net(ck); version = ck["version"]
     else:
         t0 = time.time()
         data = collect(a.pool, a.bc_games, procs=max(a.workers, 2))
@@ -59,6 +60,8 @@ def main():
     bus = LocalBus(256, ctx)
     procs, stop = spawn_workers(a.workers, bus, ck_dir, a.pool, ctx)
     learner = Learner(net, bus, ckpts, PPOConfig(batch_steps=a.batch_steps), log_path=config.ROOT / "runs" / a.run / "metrics.jsonl", version=version)
+    if resume:
+        learner.restore(ck.get("meta"))
     try:
         learner.run(a.updates)
     finally:

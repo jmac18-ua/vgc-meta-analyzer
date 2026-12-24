@@ -35,9 +35,10 @@ class OnnxPolicy:
         self.g1 = ort.InferenceSession(str(model_dir / f"g1{suf}"), so, providers=["CPUExecutionProvider"])
         self.g2 = ort.InferenceSession(str(model_dir / f"g2{suf}"), so, providers=["CPUExecutionProvider"])
         self.quantized = suf != ".onnx"
+        self.dim = self.g1.get_inputs()[0].shape[-1]     # un modelo anterior solo lee el comienzo de la observación
 
     def forward1(self, obs: np.ndarray):
-        return self.g1.run(None, {"obs": obs.astype(np.float32)[None]})
+        return self.g1.run(None, {"obs": obs[:self.dim].astype(np.float32)[None]})
 
     def suggest(self, obs: np.ndarray, masks: dict, k: int = 3) -> dict:
         la, lp, v, feat_b, sw_b = self.forward1(obs)

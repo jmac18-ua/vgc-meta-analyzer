@@ -12,26 +12,28 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from ..sim.obs import N_FIELD, N_FLT, N_IDS, N_TOK, OBS_DIM, vocab_sizes
+from ..sim.obs import N_CLOCK, N_FIELD, N_FLT, N_FX, N_IDS, N_TOK, OBS_DIMS, OBS_VERSION, vocab_sizes
 from ..sim.actions import N_ACT, PASS, SW0, TERA_LO, TERA_HI
 
 NEG = -1e9
 
 
 class PolicyValueNet(nn.Module):
-    def __init__(self, d: int = 96, layers: int = 2, heads: int = 4):
+    def __init__(self, d: int = 96, layers: int = 2, heads: int = 4, obs_version: int = OBS_VERSION):
         super().__init__()
         vs = vocab_sizes()
         self.d = d
+        self.obs_version = obs_version          # usa solo el comienzo de la observación que conoce
+        fx, clock = (N_FX, N_CLOCK) if obs_version >= 2 else (0, 0)
         self.e_species = nn.Embedding(vs["species"], 32, padding_idx=0)
         self.e_item = nn.Embedding(vs["item"], 12, padding_idx=0)
         self.e_ability = nn.Embedding(vs["ability"], 12, padding_idx=0)
         self.e_move = nn.Embedding(vs["move"], 16, padding_idx=0)
         self.e_type = nn.Embedding(vs["type"], 8, padding_idx=0)
-        tok_in = 32 + 12 + 12 + 4 * 16 + 8 + 16 + N_FLT
+        tok_in = 32 + 12 + 12 + 4 * 16 + 8 + 16 + N_FLT + fx
         self.tok = nn.Sequential(nn.Linear(tok_in, d), nn.LayerNorm(d), nn.SiLU())
         self.side = nn.Parameter(torch.zeros(2, d))
-        self.field = nn.Sequential(nn.Linear(N_FIELD, d), nn.LayerNorm(d), nn.SiLU())
+        self.field = nn.Sequential(nn.Linear(N_FIELD + clock, d), nn.LayerNorm(d), nn.SiLU())
         layer = nn.TransformerEncoderLayer(d, heads, 2 * d, dropout=0.0, activation="gelu", batch_first=True, norm_first=True)
         self.enc = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
         self.glob = nn.Sequential(nn.Linear(2 * d, d), nn.SiLU())
@@ -49,7 +51,11 @@ class PolicyValueNet(nn.Module):
         B = obs.shape[0]
         ids = obs[:, : N_TOK * N_IDS].reshape(B, N_TOK, N_IDS).long()
         flt = obs[:, N_TOK * N_IDS: N_TOK * N_IDS + N_TOK * N_FLT].reshape(B, N_TOK, N_FLT)
-        fld = obs[:, -N_FIELD:]
+        v1 = OBS_DIMS[1]
+        fld = obs[:, v1 - N_FIELD:v1]
+        if self.obs_version >= 2:
+            flt = torch.cat([flt, obs[:, v1:v1 + N_TOK * N_FX].reshape(B, N_TOK, N_FX)], -1)
+            fld = torch.cat([fld, obs[:, v1 + N_TOK * N_FX:OBS_DIMS[2]]], -1)
         x = torch.cat([self.e_species(ids[..., 0]), self.e_item(ids[..., 1]), self.e_ability(ids[..., 2]),
                        self.e_move(ids[..., 3:7]).flatten(2), self.e_type(ids[..., 7]), self.e_move(ids[..., 8]), flt], -1)
         h = self.tok(x)
@@ -81,6 +87,15 @@ class PolicyValueNet(nn.Module):
 
     def logits_pick(self, tokens, g):
         return self.head_pick(torch.cat([tokens[:, :6], g.unsqueeze(1).expand(-1, 6, -1)], -1)).squeeze(-1)
+
+
+def obs_version_of(state: dict) -> int:
+    """Versión de la observación con la que se entrenaron estos pesos, según el tamaño de su entrada."""
+    size = int(state["field.0.weight"].shape[1])
+    for version, dim in ((1, N_FIELD), (2, N_FIELD + N_CLOCK)):
+        if size == dim:
+            return version
+    raise ValueError(f"Pesos de una observación desconocida (campo de {size})")
 
 
 def cond_mask_b(mask_b: torch.Tensor, a: torch.Tensor, ctx: torch.Tensor) -> torch.Tensor:

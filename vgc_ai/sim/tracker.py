@@ -16,6 +16,23 @@ WEATHER_ALIAS = {"sunnyday": "sunnyday", "desolateland": "sunnyday", "raindance"
                  "sandstorm": "sandstorm", "snow": "snow", "snowscape": "snow", "hail": "snow"}
 TERRAINS = ("", "electricterrain", "psychicterrain", "grassyterrain", "mistyterrain")
 SIDE_CONDS = ("tailwind", "reflect", "lightscreen", "auroraveil")
+SCREENS = SIDE_CONDS[1:]
+# Efectos temporales de un Pokémon que anuncia el registro (36). Se pierden al salir del campo.
+EFFECT_TURNS = {"taunt": 3, "encore": 3, "disable": 5, "throatchop": 2, "healblock": 5, "yawn": 2}
+EFFECTS = (*EFFECT_TURNS, "perish", "confusion", "substitute", "leechseed")
+NOT_PASSED = {"encore", "disable", "yawn"}          # Baton Pass no los transmite
+WEATHER_ROCKS = {"sunnyday": "heatrock", "raindance": "damprock", "sandstorm": "smoothrock", "snow": "icyrock"}
+LONG = 8                                            # duración con el objeto que la alarga
+
+
+@dataclass
+class Timer:
+    """Duración pública de un efecto. `booster` es el objeto que la alargaría a LONG; `base` 0 es permanente."""
+    start: int                                      # finales de turno vistos al empezar
+    base: int
+    booster: str = ""
+    setter: tuple | None = None                     # (lado, nombre) de quien lo puso
+    item: str = ""                                  # su objeto, si ya se conocía
 
 
 @dataclass
@@ -42,6 +59,7 @@ class Mon:
     revealed: bool = False
     fainted: bool = False
     slot: int = -1            # 0/1 si activo
+    effects: dict = field(default_factory=dict)     # EFFECTS -> Timer, cuenta de Canto Mortal o True
     request_pos: int = -1     # posición en request.side.pokemon
 
     def set_species(self, species: str):
@@ -74,6 +92,10 @@ class Tracker:
         self.winner: str | None | bool = False  # False = no terminada
         self.protect_streak: dict[str, int] = {}
         self.faint_events: list[str] = []
+        self.residuals = 0                      # finales de turno (|upkeep)
+        self.timers: dict = {}                  # "weather" | "terrain" | "trickroom" | (lado, condición) -> Timer
+        self.moved: set = set()                 # (lado, nombre) que ya actuaron este turno
+        self.mover: tuple | None = None         # último en usar un movimiento
 
     # ---- helpers ---------------------------------------------------------
     def _mon(self, ident: str) -> Mon | None:
@@ -181,6 +203,7 @@ class Tracker:
         parts = line.split("|")
         tag = parts[1]
         a = parts[2:]
+        self._clock(tag, a)
         if tag == "poke":
             side, details = a[0], a[1]
             species = details.split(",")[0]
@@ -203,8 +226,14 @@ class Tracker:
             m.boosts = {k: 0 for k in BOOST_KEYS}
             slot = "ab".index(ident[2])
             old = self.active[side][slot]
+            passed = {}
             if old and old in self.mons[side]:
                 self.mons[side][old].slot = -1
+                passed, self.mons[side][old].effects = self.mons[side][old].effects, {}
+                if "[from] Baton Pass" in a:
+                    m.boosts = dict(self.mons[side][old].boosts)
+            m.effects = ({k: v for k, v in passed.items() if k not in NOT_PASSED} if "[from] Baton Pass" in a else
+                         {k: v for k, v in passed.items() if k == "substitute"} if "[from] Shed Tail" in a else {})
             self.active[side][slot] = name
             m.slot = slot
             self.protect_streak[ident] = 0
@@ -246,7 +275,7 @@ class Tracker:
         elif tag == "faint":
             m = self._mon(a[0])
             if m:
-                m.hp, m.fainted, m.slot = 0.0, True, -1
+                m.hp, m.fainted, m.slot, m.effects = 0.0, True, -1, {}
                 self.faint_events.append(a[0][:2])
                 s = a[0][:2]
                 i = "ab".index(a[0][2])
@@ -313,6 +342,8 @@ class Tracker:
             self.side_cond[a[0][:2]][c] = self.turn
         elif tag == "-sideend":
             self.side_cond[a[0][:2]].pop(to_id(a[1].replace("move: ", "")), None)
+        elif tag == "-swapsideconditions":      # Court Change
+            self.side_cond["p1"], self.side_cond["p2"] = self.side_cond["p2"], self.side_cond["p1"]
         elif tag == "-terastallize":
             m = self._mon(a[0])
             if m:
@@ -353,7 +384,101 @@ class Tracker:
         elif tag == "tie":
             self.winner = None
 
+    def _clock(self, tag: str, a: list[str]):
+        """Efectos temporales y su comienzo (36). Va antes del resto: necesita saber quién estaba en el campo."""
+        key = lambda ident: (ident[:2], ident.split(": ", 1)[1]) if ": " in ident else None
+        name = lambda x: to_id(x.replace("move: ", ""))
+        if tag == "upkeep":
+            self.residuals += 1
+            self.moved.clear()
+        elif tag == "move":
+            self.mover = key(a[0])
+            if not any(x.startswith("[from] ability:") for x in a):
+                self.moved.add(self.mover)
+        elif tag == "-damage" and "[from] confusion" in a:      # se golpea a sí mismo en lugar de atacar
+            self.moved.add(key(a[0]))
+        elif tag == "cant":
+            self.moved.add(key(next((x[5:] for x in a if x.startswith("[of] ")), a[0])))
+        elif tag in ("-start", "-end"):
+            m, what = self._mon(a[0]), name(a[1])
+            if m is None:
+                return
+            if what.startswith("perish") and what[6:].isdigit():
+                what, left = "perish", int(what[6:])
+            else:
+                left = True
+            if what not in EFFECTS:
+                return
+            if tag == "-end" or not left:
+                m.effects.pop(what, None)
+            elif what in EFFECT_TURNS:
+                turns, done = EFFECT_TURNS[what], key(a[0]) in self.moved
+                if what in ("taunt", "encore"):         # si ya actuó, este turno no cuenta
+                    turns += done
+                elif what == "disable":
+                    turns -= not done or key(a[0]) == self.mover
+                elif what == "healblock" and self.mover and self._last(self.mover) == "psychicnoise":
+                    turns = 2
+                m.effects[what] = Timer(self.residuals, turns)
+            else:
+                m.effects[what] = left
+        elif tag == "-weather":
+            w = WEATHER_ALIAS.get(to_id(a[0]), "")
+            if not w:
+                self.timers.pop("weather", None)
+            elif "[upkeep]" not in a:
+                forever = to_id(a[0]) in ("desolateland", "primordialsea")
+                self._begin("weather", a, 0 if forever else 5, "" if forever else WEATHER_ROCKS[w])
+        elif tag in ("-fieldstart", "-fieldend"):
+            c = name(a[0])
+            where = "terrain" if c.endswith("terrain") else c
+            if where in ("terrain", "trickroom"):
+                self.timers.pop(where, None)
+                if tag == "-fieldstart":
+                    self._begin(where, a, 5, "terrainextender" if where == "terrain" else "")
+        elif tag in ("-sidestart", "-sideend"):
+            c = name(a[1])
+            if c in SIDE_CONDS:
+                self.timers.pop((a[0][:2], c), None)
+                if tag == "-sidestart":
+                    self._begin((a[0][:2], c), a, 4 if c == "tailwind" else 5, "" if c == "tailwind" else "lightclay")
+        elif tag == "-swapsideconditions":
+            flip = {"p1": "p2", "p2": "p1"}
+            self.timers = {(flip[k[0]], k[1]) if isinstance(k, tuple) else k: t for k, t in self.timers.items()}
+
+    def _last(self, who: tuple) -> str:
+        m = self.mons[who[0]].get(who[1])
+        return m.last_move if m else ""
+
+    def _begin(self, where, a: list[str], base: int, booster: str):
+        of = next((x[5:] for x in a if x.startswith("[of] ") and ": " in x), None)
+        setter = (of[:2], of.split(": ", 1)[1]) if of else self.mover
+        m = self.mons[setter[0]].get(setter[1]) if setter else None
+        self.timers[where] = Timer(self.residuals, base, booster, setter, m.item if m else "")
+
     # ---- consultas -------------------------------------------------------
+    def left(self, t: Timer | None) -> tuple[int, int]:
+        """Turnos que quedan, contando el actual: (mínimo, máximo) según lo que sabe este jugador.
+
+        Difieren solo si quien puso el efecto puede llevar el objeto que lo alarga y todavía no se sabe.
+        """
+        if t is None:
+            return 0, 0
+        if not t.base:
+            return LONG, LONG
+        low = high = t.base
+        if t.booster:
+            m = self.mons[t.setter[0]].get(t.setter[1]) if t.setter else None
+            item = t.item or (m.item if m and m.item != "none" else "")
+            if item == t.booster:
+                low = high = LONG
+            elif not item and not (t.setter and t.setter[0] == self.me and self.request):
+                high = LONG
+        past = self.residuals - t.start
+        if past >= low and t.booster:           # sigue activo pasada la duración normal: llevaba el objeto
+            low = high = LONG
+        return max(low - past, 0), max(high - past, 0)
+
     def team(self, side: str) -> list[Mon]:
         return [self.mons[side][n] for n in self.order[side]]
 

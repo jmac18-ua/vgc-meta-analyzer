@@ -46,13 +46,27 @@ class CheckpointStore:
             return None
         return torch.load(self.root / f"ckpt_{version:06d}.pt", map_location="cpu", weights_only=False)
 
+    def save_trainer(self, state: dict, version: int) -> None:
+        """Estado del entrenador (A8): solo el último, aparte de los pesos que leen los workers."""
+        tmp = self.root / "trainer.tmp"
+        torch.save({"version": version, "state": state}, tmp)
+        os.replace(tmp, self.root / "trainer.pt")
 
-class S3CheckpointStore:  # pragma: no cover - requiere MinIO/S3
+    def load_trainer(self, version: int) -> dict | None:
+        """None si no existe o si corresponde a otra versión de los pesos."""
+        path = self.root / "trainer.pt"
+        saved = torch.load(path, map_location="cpu", weights_only=True) if path.exists() else None
+        return saved["state"] if saved and saved["version"] == version else None
+
+
+class S3CheckpointStore:
     """Misma interfaz sobre un bucket S3-compatible (MinIO en local, S3 en AWS)."""
 
-    def __init__(self, bucket: str, prefix: str = "ckpt/", endpoint_url: str | None = None, keep: int = 30):
-        import boto3
-        self.s3 = boto3.client("s3", endpoint_url=endpoint_url or os.environ.get("S3_ENDPOINT"))
+    def __init__(self, bucket: str, prefix: str = "ckpt/", endpoint_url: str | None = None, keep: int = 30, client=None):
+        if client is None:  # pragma: no cover - requiere MinIO/S3
+            import boto3
+            client = boto3.client("s3", endpoint_url=endpoint_url or os.environ.get("S3_ENDPOINT"))
+        self.s3 = client
         self.bucket, self.prefix, self.keep = bucket, prefix, keep
 
     def save(self, state: dict, version: int, meta: dict | None = None):
@@ -60,6 +74,9 @@ class S3CheckpointStore:  # pragma: no cover - requiere MinIO/S3
         torch.save({"state": state, "version": version, "meta": meta or {}}, buf)
         self.s3.put_object(Bucket=self.bucket, Key=f"{self.prefix}ckpt_{version:06d}.pt", Body=buf.getvalue())
         self.s3.put_object(Bucket=self.bucket, Key=f"{self.prefix}latest.json", Body=json.dumps({"version": version}).encode())
+        for old in self.versions()[:-self.keep]:    # A10: misma retención que en disco
+            if old != version:
+                self.s3.delete_object(Bucket=self.bucket, Key=f"{self.prefix}ckpt_{old:06d}.pt")
 
     def latest_version(self):
         try:
@@ -68,7 +85,13 @@ class S3CheckpointStore:  # pragma: no cover - requiere MinIO/S3
             return None
 
     def versions(self):
-        keys = self.s3.list_objects_v2(Bucket=self.bucket, Prefix=self.prefix).get("Contents", [])
+        keys, token = [], {}
+        while True:                                 # cada respuesta trae como mucho 1.000 claves
+            page = self.s3.list_objects_v2(Bucket=self.bucket, Prefix=self.prefix, **token)
+            keys += page.get("Contents", [])
+            if not page.get("IsTruncated"):
+                break
+            token = {"ContinuationToken": page["NextContinuationToken"]}
         return sorted(int(k["Key"].rsplit("_", 1)[1].split(".")[0]) for k in keys if "ckpt_" in k["Key"])
 
     def load(self, version=None):
@@ -77,6 +100,17 @@ class S3CheckpointStore:  # pragma: no cover - requiere MinIO/S3
             return None
         body = self.s3.get_object(Bucket=self.bucket, Key=f"{self.prefix}ckpt_{version:06d}.pt")["Body"].read()
         return torch.load(io.BytesIO(body), map_location="cpu", weights_only=False)
+
+    def save_trainer(self, state: dict, version: int) -> None:
+        buf = io.BytesIO()
+        torch.save({"version": version, "state": state}, buf)
+        self.s3.put_object(Bucket=self.bucket, Key=f"{self.prefix}trainer.pt", Body=buf.getvalue())
+
+    def load_trainer(self, version: int) -> dict | None:
+        if not any(k["Key"] == f"{self.prefix}trainer.pt" for k in self.s3.list_objects_v2(Bucket=self.bucket, Prefix=f"{self.prefix}trainer.pt").get("Contents", [])):
+            return None
+        saved = torch.load(io.BytesIO(self.s3.get_object(Bucket=self.bucket, Key=f"{self.prefix}trainer.pt")["Body"].read()), map_location="cpu", weights_only=True)
+        return saved["state"] if saved["version"] == version else None
 
 
 def make_store():

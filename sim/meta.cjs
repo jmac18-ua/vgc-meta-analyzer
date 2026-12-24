@@ -56,6 +56,19 @@ function standardSet(meta, name) {
     moves, nature: nature || 'Serious', evs, ivs: {hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31}, level: 50, gender: '', teraType: ''};
 }
 
+/** Variantes de un set con los objetos o ataques más usados de su especie. En los ataques sale el menos usado. */
+function variants(meta, set, part) {
+  const dex = meta.dex, d = meta.byName.get(dex.species.get(set.species).name);
+  if (!d) return [];
+  const share = (table, key) => (Object.entries(table).find(([k]) => id(k) === id(key))?.[1] || 0) / Math.max(1, Object.values(d.Abilities || {}).reduce((a, b) => a + b, 0));
+  if (part === 'objeto') {
+    return top(d.Items, 10, ['nothing', '']).filter(([k]) => id(k) !== id(set.item) && share(d.Items, k) >= 0.02).map(([k]) => ({...set, item: dex.items.get(k).name}));
+  }
+  const weakest = [...set.moves].sort((a, b) => share(d.Moves, a) - share(d.Moves, b))[0];
+  return top(d.Moves, 10, ['nothing', '']).filter(([k]) => !set.moves.some(m => id(m) === id(k)) && share(d.Moves, k) >= 0.05)
+    .map(([k]) => ({...set, moves: set.moves.map(m => m === weakest ? dex.moves.get(k).name : m)}));
+}
+
 function usage(meta, name) {
   const d = meta?.byName.get(name);
   return d ? d.usage : 0;
@@ -148,4 +161,4 @@ function analyze(format, team, {threats = 6} = {}) {
   return {types, roles, threats: found, notes, source: meta ? {file: meta.file, month: meta.month, cutoff: meta.cutoff, battles: meta.battles} : null};
 }
 
-module.exports = {load, standardSet, usage, teammate, analyze};
+module.exports = {load, standardSet, variants, usage, teammate, analyze};

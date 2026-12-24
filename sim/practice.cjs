@@ -3,6 +3,7 @@ const CANT = {flinch: 'retrocede', slp: 'dormido', par: 'paralizado', frz: 'cong
   'move: Disable': 'anulado', 'move: Imprison': 'sellado', 'ability: Truant': 'pereza'};
 const showdown = require('./showdown.cjs');           // simulador de cada reglamento (02c)
 const rules = require('../vgc_ai/resources/formats.json');
+const {estimates} = require('./estimate.cjs');
 
 /** Rival tal como lo ve el jugador: nombre visible (Ilusión incluida), vida compartida en % y estado. */
 function foeView(p) {
@@ -11,6 +12,80 @@ function foeView(p) {
   const [hp, status] = p.getHealth().shared.split(' ');
   const percent = hp === '0' ? 0 : Number.parseInt(hp, 10);
   return shown.name+' · '+percent+'% '+(status && status!=='fnt' ? status : '')+(p.terastallized ? ' · Tera '+p.terastallized : '');
+}
+
+/** Causas de daño o curación que no son un ataque. Los nombres de objetos, habilidades y movimientos se dejan tal cual. */
+const CAUSE = {psn: 'el veneno', tox: 'el veneno', brn: 'la quemadura', confusion: 'la confusión', Recoil: 'el retroceso', recoil: 'el retroceso',
+  drain: 'el drenaje', Sandstorm: 'la tormenta de arena', 'Grassy Terrain': 'el campo de hierba'};
+const NOTE = {'-supereffective': 'muy eficaz', '-resisted': 'poco eficaz', '-crit': 'crítico'};
+
+/**
+ * Transcripción legible del canal del jugador. La vida se expresa en porcentaje, como en el tablero, y sale solo de
+ * lo que Showdown publica en ese canal: exacta para el jugador y redondeada para el rival.
+ */
+class Transcript {
+  constructor(lines) { this.lines = lines; this.hp = {}; this.notes = {}; this.hits = {}; }
+
+  feed(line) {
+    const parts = line.split('|'), [, op, actor = '', value = ''] = parts;
+    const place = actor.slice(0, 3), name = x => x.split(': ')[1];
+    const who = (actor.startsWith('p2') ? 'Rival · ' : 'Tú · ')+name(actor);
+    const say = text => { this.lines.push(who+' '+text); };
+    if (['move', 'switch', 'drag', 'turn', 'upkeep'].includes(op)) { this.notes = {}; this.hits = {}; }
+    if (op === 'move') say('usa '+value);
+    if (op === 'faint') say('cae');
+    if (op === '-mega') say('megaevoluciona');
+    if (op === '-terastallize') say('teracristaliza ('+value+')');
+    if (op === 'cant') say('no se mueve'+(CANT[value] ? ' ('+CANT[value]+')' : ''));
+    if (op === 'switch' || op === 'drag') { this.hp[place] = parts[4]; say('entra'); }
+    if (op === 'swap') { const other = place.slice(0, 2)+(place[2] === 'a' ? 'b' : 'a'); [this.hp[place], this.hp[other]] = [this.hp[other], this.hp[place]]; }
+    if (op === 'turn') this.lines.push('Turno '+actor);
+    if (NOTE[op]) (this.notes[place] ||= new Set()).add(NOTE[op]);
+    if (op === '-miss') say('falla el ataque'+(name(value) ? ' contra '+name(value) : ''));
+    if (op === '-immune') say('es inmune');
+    if (op === '-start' && value.startsWith('perish')) say(value === 'perish0' ? 'agota la cuenta de Perish Song' : 'caerá en '+value.slice(6)+(value === 'perish1' ? ' turno' : ' turnos')+' por Perish Song');
+    if (op === '-fail') say('no consigue ningún efecto');
+    if (op === '-activate' && /^move: (Protect|Wide Guard|Quick Guard)$/.test(value)) say('se protege');
+    if (op === '-activate' && value === 'move: Substitute' && line.includes('[damage]')) say('aguanta con el sustituto');
+    if (['-damage', '-heal', '-sethp'].includes(op)) this.health(place, value, parts.slice(4), say);
+  }
+
+  health(place, now, extra, say) {
+    const before = this.hp[place];
+    this.hp[place] = now;
+    if (before === undefined || before.split(' ')[0] === now.split(' ')[0]) return;
+    const percent = text => { const [hp, max] = text.split(' ')[0].split('/').map(Number); return hp ? Math.ceil(100*hp/max) : 0; };
+    const from = extra.find(x => x.startsWith('[from] '))?.slice(7).replace(/^(item|ability|move): /, '');
+    const left = percent(now), old = percent(before);
+    const text = (start, tail) => {
+      const change = left-start;
+      return (left > start || Number(now.split(/[/ ]/)[0]) > Number(before.split(/[/ ]/)[0]) ? 'recupera ' : 'pierde ')
+        +(change ? Math.abs(change)+' %' : 'menos del 1 %')+' (queda '+left+' %)'+tail;
+    };
+    if (from || extra.includes('[silent]')) return say(text(old, from ? ' por '+(CAUSE[from] || from) : ''));
+    // Los golpes de un mismo ataque se suman en una sola línea.
+    const notes = [...(this.notes[place] || [])], hit = this.hits[place];
+    const tail = n => [n > 1 ? n+' golpes' : '', ...notes].filter(Boolean).map(x => ' · '+x).join('');
+    if (hit) {
+      hit.count++;
+      const line = this.lines[hit.at];
+      this.lines[hit.at] = line.slice(0, line.lastIndexOf(' pierde ')+1)+text(hit.start, tail(hit.count));
+    } else {
+      say(text(old, tail(1)));
+      if (left <= old) this.hits[place] = {at: this.lines.length-1, start: old, count: 1};
+    }
+  }
+}
+
+/**
+ * Las hojas públicas muestran la habilidad de la megaevolución. Al validar, Showdown la cambia por una de la forma base;
+ * aquí se aplica ese mismo cambio para que nadie empiece con ella. Devuelve null si el equipo no es legal.
+ */
+function mountable(team, sim, validator) {
+  const sets = sim.Teams.unpack(team), fixed = sim.Teams.unpack(team);
+  if (validator.validateTeam(fixed)) return null;
+  if (sets.every((s, i) => s.ability === fixed[i].ability)) return team;
+  return sim.Teams.pack(sets.map((s, i) => ({...s, ability: fixed[i].ability})));
 }
 
 /** Opción para la interfaz: movimiento, objetivo y eficacia por tipos visibles, sin comandos ni puntuaciones. */
@@ -62,12 +137,15 @@ class Game {
     const rule = rules.formats[this.format];
     if (!rule || !rule.practice) throw Error('La práctica no está disponible en '+this.format);
     const sim = showdown.forFormat(this.format);
-    const {Teams} = sim;
+    // Una partida guardada se reproduce con los equipos exactos con los que se jugó.
     if (validate) {
       const validator = sim.TeamValidator.get(this.format);
-      for (const team of teams) if (validator.validateTeam(Teams.unpack(team))) throw Error('Equipo incompatible con '+(rule.label || this.format));
+      teams = teams.map(team => mountable(team, sim, validator));
+      if (teams.includes(null)) throw Error('Equipo incompatible con '+(rule.label || this.format));
     }
+    this.teams = teams;
     this.log = [];
+    this.transcript = new Transcript(this.log);
     this.preview = [];
     this.events = [];
     this.step = 0;
@@ -113,14 +191,7 @@ class Game {
           // As One se anuncia como «As One» seguido de Unnerve (y Chilling/Grim Neigh al debilitar): se conserva As One.
           if (op === '-ability' && !/^As One/.test(seen.ability || '')) seen.ability = value === 'As One' ? 'As One (' + (/Shadow/.test(this.battle.p2.pokemon.find(p => p.name === name)?.species.name || '') ? 'Spectrier' : 'Glastrier') + ')' : value;
         }
-        const who = (actor?.startsWith('p2') ? 'Rival · ' : 'Tú · ')+actor?.split(': ')[1];
-        if (op === 'move') this.log.push(who+' usa '+value);
-        if (op === 'faint') this.log.push(who+' cae');
-        if (op === '-mega') this.log.push(who+' megaevoluciona');
-        if (op === '-terastallize') this.log.push(who+' teracristaliza ('+value+')');
-        if (op === 'cant') this.log.push(who+' no se mueve'+(CANT[value] ? ' ('+CANT[value]+')' : ''));
-        if (op === 'switch') this.log.push(who+' entra');
-        if (op === 'turn') this.log.push('Turno '+actor);
+        this.transcript.feed(line);
         if (op === 'poke' && actor === 'p2') this.preview.push(value.split(',')[0]); // vista previa pública del rival
       }
     }});
@@ -220,7 +291,20 @@ class Game {
     return {format:this.format,turn:b.turn,step:this.step,preview:b.requestState==='teampreview',ended:b.ended,winner:b.winner,rival:this.rivalInfo(),
       rqid:this.p1rqid,aiTurn:this.aiTurn,copilot:this.copilot ? this.copilot.view(this) : null,
       mine:b.p1.pokemon.map(describe),foes:b.turn ? b.p2.active.map(foeView) : this.preview,
-      options:this.options.map(list=>list.map(x=>x.label)),acts:this.options.map(list=>list.map(act)),field:this.field(),log:this.log.slice(-12),error,...extra};
+      options:this.options.map(list=>list.map(x=>x.label)),acts:this.acts(),field:this.field(),log:this.recent(),error,...extra};
+  }
+
+  /** Opciones para los botones, con el daño estimado de cada ataque. Si el cálculo falla, la partida sigue sin él. */
+  acts() {
+    let damage=null;
+    try { damage=estimates(this,this.options); } catch { damage=null; }
+    return this.options.map((list,i)=>list.map((o,j)=>({...act(o),...(damage?.[i][j] ? {dmg:damage[i][j]} : {})})));
+  }
+
+  /** Transcripción de los dos últimos turnos jugados, con un límite por si se alargan. */
+  recent() {
+    const turns=this.log.flatMap((line,i)=>/^Turno \d+$/.test(line) ? [i] : []);
+    return this.log.slice(turns.at(-3) ?? 0).slice(-80);
   }
 
   /** Campo para dibujar el combate: solo lo que el jugador ve. */
@@ -336,7 +420,7 @@ function play({teams,selection,format,peek,step:expected}) {
   if (teams) {
     game?.agent?.close();
     game=new Game({teams,format});
-    return game.state('',{record:game.record()});
+    return game.state('',{record:game.record(),teams:game.teams});
   }
   if (!game) throw Error('No hay partida.');
   if (peek) return game.state('',{record:game.record()});
@@ -389,7 +473,7 @@ async function playAsync(msg, Agent, Copilot) {
     catch (err) { agent.close(); throw err; }
     next.agent=agent;
     game=next;
-    out=game.state('',{record:game.record()});
+    out=game.state('',{record:game.record(),teams:game.teams});
   } else if (msg.teams || !game?.agent || msg.peek || (msg.step!==undefined && msg.step!==game.step)) {
     out=play(msg);
   } else {
@@ -420,4 +504,4 @@ if (require.main===module) {
     });
   });
 }
-module.exports={play,playAsync,foeView,act,moveType,typeEffect,Game,current:()=>game};
+module.exports={play,playAsync,foeView,act,Transcript,moveType,typeEffect,Game,current:()=>game};

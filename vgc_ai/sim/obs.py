@@ -1,6 +1,9 @@
 """Codificación del estado a un vector float32 plano de tamaño fijo OBS_DIM.
 
-Formato: [ids (12 tokens × N_IDS)] [floats (12 tokens × N_FLT)] [campo (N_FIELD)].
+Formato: [ids (12 tokens × N_IDS)] [floats (12 tokens × N_FLT)] [campo (N_FIELD)]          versión 1, OBS_DIMS[1]
+         [efectos temporales (12 tokens × N_FX)] [turnos restantes del campo (N_CLOCK)]     versión 2 (36), OBS_DIMS[2]
+`encode` devuelve siempre la última versión. Cada versión es el comienzo exacto de la siguiente, así que una red antigua
+recibe lo mismo que cuando se entrenó al recortar el vector a su tamaño.
 Los 12 tokens son 6 propios (orden del request) + 6 rivales (orden de Team Preview).
 Los ids se guardan como float y el modelo los castea a long para sus embeddings.
 """
@@ -13,7 +16,7 @@ from ..data import dex
 from ..data.dex import to_id
 from .actions import build_masks
 from .damage import damage_fraction, est_stats
-from .tracker import BOOST_KEYS, SIDE_CONDS, TERRAINS, WEATHERS, Mon, Tracker
+from .tracker import BOOST_KEYS, EFFECT_TURNS, EFFECTS, LONG, SCREENS, SIDE_CONDS, TERRAINS, WEATHERS, Mon, Tracker
 
 NT = len(dex.load()["types"])
 N_TOK = 12
@@ -21,7 +24,12 @@ N_IDS = 9
 STATUSES = ("brn", "par", "slp", "frz", "psn", "tox")
 N_FLT = 3 + 6 + 6 + 7 + 3 + NT + 6 + 3 + 4 + 8 + 1
 N_FIELD = 5 + 5 + 1 + 2 + 6 + 2 + 1 + 2 + 3 + 2
-OBS_DIM = N_TOK * N_IDS + N_TOK * N_FLT + N_FIELD
+N_FX = len(EFFECTS)
+N_CLOCK = 2 + 2 + 1 + 2 * (1 + 2 * len(SCREENS))    # clima, campo, Espacio Raro y, por lado, Viento Afín y pantallas
+_V1 = N_TOK * N_IDS + N_TOK * N_FLT + N_FIELD
+OBS_DIMS = {1: _V1, 2: _V1 + N_TOK * N_FX + N_CLOCK}
+OBS_VERSION = 2
+OBS_DIM = OBS_DIMS[OBS_VERSION]
 VOCAB_SIZES = {}
 
 
@@ -155,6 +163,24 @@ def _token(tr: Tracker, m: Mon | None, own: bool, pos: int, dmg: np.ndarray, kin
     return ids, f
 
 
+def _effects(tr: Tracker, m: Mon | None) -> list[float]:
+    """Un valor por efecto de EFFECTS: fracción de turnos que quedan, o 1 si no tiene duración pública."""
+    if m is None or not m.effects:
+        return [0.0] * N_FX
+    return [0.0 if e not in m.effects else tr.left(m.effects[e])[0] / 5 if e in EFFECT_TURNS
+            else m.effects[e] / 3 if e == "perish" else 1.0 for e in EFFECTS]
+
+
+def _clocks(tr: Tracker) -> list[float]:
+    """Turnos que quedan de cada condición. Donde un objeto oculto puede alargarla van el mínimo y el máximo."""
+    out = [x for where in ("weather", "terrain") for x in tr.left(tr.timers.get(where))]
+    out.append(tr.left(tr.timers.get("trickroom"))[0])
+    for side in (tr.me, tr.opp):
+        out.append(tr.left(tr.timers.get((side, "tailwind")))[0])
+        out += [x for c in SCREENS for x in tr.left(tr.timers.get((side, c)))]
+    return [x / LONG for x in out]
+
+
 def encode(tr: Tracker) -> tuple[np.ndarray, dict]:
     """Devuelve (obs[OBS_DIM], masks) para la petición pendiente del tracker."""
     masks = build_masks(tr)
@@ -185,6 +211,7 @@ def encode(tr: Tracker) -> tuple[np.ndarray, dict]:
     fld[o] = min(tr.turn, 30) / 30; o += 1
     fld[o:o + 2] = (tr.alive_count(tr.me) / 4, tr.alive_count(tr.opp) / 4) if kind != "preview" else (1, 1); o += 2
     fld[o + {"preview": 0, "move": 1, "switch": 2}.get(kind, 1)] = 1; o += 3
-    obs = np.concatenate([ids.ravel(), flt.ravel(), fld])
+    fx = [x for team in (own, opp) for i in range(6) for x in _effects(tr, team[i] if i < len(team) else None)]
+    obs = np.concatenate([ids.ravel(), flt.ravel(), fld, np.array(fx + _clocks(tr), np.float32)])
     assert obs.shape[0] == OBS_DIM
     return obs, masks

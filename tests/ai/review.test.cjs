@@ -25,7 +25,7 @@ function playOut(format, teams, seed = 1) {
     const next = game.act(state.options.map(list => Math.floor(game.random() * list.length)));
     if (!next.error) state = next;
   }
-  return {game, state, record: game.record()};
+  return {game, state, record: game.record(), teams: game.teams};
 }
 
 test('una partida se reproduce exactamente con su semilla y sus comandos (Reg. G y M-A)', {skip}, () => {
@@ -34,9 +34,9 @@ test('una partida se reproduce exactamente con su semilla y sus comandos (Reg. G
     const pool = require(path.join(root, file)).teams;
     for (let g = 0; g < 3; g++) {
       const teams = [pool[g][1], pool[g + 11][1]];
-      const {state, record} = playOut(format, teams, g + 1);
+      const {state, record, teams: mounted} = playOut(format, teams, g + 1);
       assert.ok(state.ended, 'partida terminada');
-      const again = Game.replay(teams, record).state();
+      const again = Game.replay(mounted, record).state();
       assert.deepEqual([again.turn, again.winner, again.log, again.mine, again.foes], [state.turn, state.winner, state.log, state.mine, state.foes]);
     }
   }

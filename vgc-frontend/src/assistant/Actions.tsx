@@ -3,18 +3,22 @@ import PokemonSprite from '../PokemonSprite'
 
 // Selector de una acción con botones. Lo comparten el combate y la corrección de jugadas.
 // La única fuente de verdad es el índice dentro de `acts`, el mismo que valida el simulador.
-export type Act={kind:'move'|'switch'|'pass',name:string,type?:string,status?:boolean,target?:number,to?:string,mod?:''|'mega'|'tera',tera?:string,eff?:number}
+export type Act={kind:'move'|'switch'|'pass',name:string,type?:string,status?:boolean,target?:number,to?:string,mod?:''|'mega'|'tera',tera?:string,eff?:number,
+  dmg?:{to:string,slot:number,min:number,max:number,hp:number}[]}
 
 const TYPES:Record<string,[string,string]>={Normal:['Normal','#5f676b'],Fire:['Fuego','#b8431f'],Water:['Agua','#2b6ea8'],Electric:['Eléctrico','#8a6100'],Grass:['Planta','#2f7d35'],
   Ice:['Hielo','#2a7584'],Fighting:['Lucha','#a03a30'],Poison:['Veneno','#7a4bb0'],Ground:['Tierra','#8a5a22'],Flying:['Volador','#4a68b0'],Psychic:['Psíquico','#b03a6a'],
   Bug:['Bicho','#5d7414'],Rock:['Roca','#75683a'],Ghost:['Fantasma','#57508c'],Dragon:['Dragón','#4a4fb5'],Dark:['Siniestro','#4a4550'],Steel:['Acero','#56707d'],Fairy:['Hada','#a8457f'],Stellar:['Astral','#4c6167']}
 const typeName=(t?:string)=>TYPES[t||'']?.[0]||t||''
 const effect=(e?:number)=>e===undefined?'':e===0?'Sin efecto':e>1?'Muy eficaz':e<1?'Poco eficaz':'Eficacia normal'
+/** Daño estimado en % de los PS totales. En ataques de área nombra a cada rival. */
+const damage=(a:Act)=>a.dmg?.filter(d=>d.max>0).map((d,_,l)=>(l.length>1 || !a.target?d.to+' ':'')+(d.min===d.max?d.min:d.min+'–'+d.max)+' %'+(d.min>=d.hp?' · KO probable':d.max>=d.hp?' · KO posible':'')).join(' / ').replace(/^(?=.)/,'Quita ')
 /** Dos acciones que el reglamento no permite a la vez. */
 const clash=(a:Act,b?:Act)=>!!b && (a.kind==='switch' && b.kind==='switch' && a.name===b.name || !!a.mod && a.mod===b.mod)
-export const describe=(a?:Act)=>!a?'Sin elegir':a.kind==='pass'?'No actúa':a.kind==='switch'?'Cambia a '+a.name:a.name+(a.to?' a '+a.to:'')+(a.mod==='mega'?' · Megaevolución':a.mod==='tera'?' · Tera':'')
+/** `yours` distingue los dos equipos al corregir: el objetivo rival de la IA es un Pokémon del jugador. */
+export const describe=(a?:Act,yours=false)=>!a?'Sin elegir':a.kind==='pass'?'No actúa':a.kind==='switch'?'Cambia a '+a.name:a.name+(a.to?' a '+(!yours?'':a.target!>0?'tu ':'su propio ')+a.to:'')+(a.mod==='mega'?' · Megaevolución':a.mod==='tera'?' · Tera':'')
 
-export default function Actions({acts,value,other,done,hp={},disabled,onPick}:{acts:Act[],value:number,other?:Act,done?:number,
+export default function Actions({acts,value,other,done,yours,hp={},disabled,onPick}:{acts:Act[],value:number,other?:Act,done?:number,yours?:boolean,
   hp?:Record<string,number>,disabled?:boolean,onPick:(index:number)=>void}){
   const [aim,setAim]=useState<number>()
   const cur=acts[value]
@@ -36,12 +40,13 @@ export default function Actions({acts,value,other,done,hp={},disabled,onPick}:{a
   const tag=<small className="vgc-did">Lo que hizo</small>
   return <div className="vgc-acts">
     {targets.length>0 && <div className="vgc-targets" role="group" aria-label="Objetivo"><span>Objetivo</span>{targets.map(([t,name])=>
-      <button key={t} disabled={disabled} className={t<0?'ally':''} aria-pressed={goal===t} onClick={()=>{setAim(t);if(cur?.target) pick(find(cur.name,t,cur.mod))}}>{name}{t<0?' (aliado)':''}{was?.target===t?tag:null}</button>)}</div>}
+      <button key={t} disabled={disabled} className={t<0?'ally':''} aria-pressed={goal===t} onClick={()=>{setAim(t);if(cur?.target) pick(find(cur.name,t,cur.mod))}}>{yours && t>0?'Tu ':''}{name}{t<0?' (aliado)':''}{was?.target===t?tag:null}</button>)}</div>}
     {names.length>0 && <div className="vgc-moves" role="group" aria-label="Movimientos">{names.map(name=>{
       const a=find(name,goal,cur?.mod)
-      const note=a.status?'Estado':a.target?(a.target!==goal?'Solo a '+a.to:effect(a.eff)):'No eliges objetivo'
+      const note=a.status?'Estado':a.target?(a.target!==goal?'Solo a '+(yours && a.target>0?'tu ':'')+a.to:effect(a.eff)):'No eliges objetivo'
       return <button key={name} disabled={disabled} aria-pressed={cur?.kind==='move' && cur.name===name} style={{background:TYPES[a.type||'']?.[1]||'#4c6167'}} onClick={()=>pick(a)}>
-        <strong>{name}</strong><span>{typeName(a.type)} · {note}</span>{was?.kind==='move' && was.name===name?tag:null}</button>})}</div>}
+        <strong>{name}</strong><span>{typeName(a.type)} · {note}</span>{damage(a) && <span className="vgc-dmg">{damage(a)}</span>}{was?.kind==='move' && was.name===name?tag:null}</button>})}</div>}
+    {attacks.some(a=>a.dmg) && <details className="vgc-hint"><summary>Cómo se estima el daño</summary>Es el porcentaje de sus PS totales. El mínimo supone que el rival invirtió todo en defenderse y el máximo, que no invirtió nada. No cuenta críticos, ni objetos y habilidades que aún no has visto, ni lo que ocurra antes de tu ataque.</details>}
     {mods.map(m=>{
       const on=cur?.mod===m, next=cur?.kind==='move'?attacks.find(a=>a.name===cur.name && a.target===cur.target && a.mod===(on?'':m)):undefined
       const tera=attacks.find(a=>a.mod==='tera')?.tera

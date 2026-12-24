@@ -8,9 +8,9 @@ from vgc_ai.sim.actions import (N_ACT, PASS, SW0, TERA_LO, build_masks, conditio
                                 to_choice)
 from vgc_ai.sim.battle import Battle
 from vgc_ai.sim.damage import damage_fraction, est_stats, effectiveness
-from vgc_ai.sim.obs import OBS_DIM, _mon_dict, encode
+from vgc_ai.sim.obs import OBS_DIM, OBS_DIMS, _mon_dict, encode
 from vgc_ai.sim.rewards import RewardTracker
-from vgc_ai.sim.tracker import Tracker
+from vgc_ai.sim.tracker import EFFECTS, SIDE_CONDS, Tracker
 
 
 def play(bridge, pool, seed, rng, hook=None):
@@ -262,3 +262,75 @@ def test_tracker_matches_simulator_state(bridge):
     r = run(games=12, agent="random", seed=5)
     assert r["finished"] == 12 and r["checks"] > 50
     assert r["discrepancies"] == {}, r["examples"]
+
+
+# ---- efectos temporales y turnos restantes (36) ----------------------------------------------------------------------
+def pack_team(mons):
+    return "]".join(f"{s}||{item}|{ab}|{mv}|Serious|84,84,84,84,84,84||||50|,,,,,Water" for s, item, ab, mv in mons)
+
+
+EFFECT_TEAMS = [pack_team(t) for t in (
+    [("Grimmsnarl", "lightclay", "prankster", "taunt,reflect,lightscreen,thunderwave"), ("Politoed", "damprock", "drizzle", "perishsong,encore,protect,icywind"),
+     ("Whimsicott", "", "prankster", "encore,tailwind,leechseed,substitute"), ("Rillaboom", "terrainextender", "grassysurge", "throatchop,fakeout,uturn,grassyglide"),
+     ("Orthworm", "sitrusberry", "eartheater", "shedtail,protect,bodypress,irontail"), ("Torkoal", "heatrock", "drought", "yawn,protect,bodypress,ember")],
+    [("Cinderace", "leftovers", "libero", "courtchange,uturn,protect,ember"), ("Scream Tail", "mentalherb", "protosynthesis", "psychicnoise,encore,disable,perishsong"),
+     ("Espeon", "", "magicbounce", "batonpass,substitute,yawn,calmmind"), ("Smeargle", "focussash", "owntempo", "batonpass,confuseray,tailwind,trickroom"),
+     ("Pelipper", "lifeorb", "drizzle", "tailwind,uturn,protect,watergun"), ("Ninetales-Alola", "lightclay", "snowwarning", "auroraveil,disable,protect,encore")])]
+
+
+def test_effects_and_clocks_match_simulator(bridge):
+    """Equipos que solo usan efectos poco frecuentes: lo que cuenta cada jugador coincide con el estado real."""
+    from collections import Counter
+    from vgc_ai.sim.verify import compare, truth
+    rng, seen, exact = np.random.default_rng(4), Counter(), Counter()
+    for g in range(16):
+        bt = Battle(bridge, EFFECT_TEAMS[g % 2], EFFECT_TEAMS[(g // 2) % 2], seed=[g + 1, 2, 3, 4])
+        for _ in range(60):
+            if bt.ended:
+                break
+            bt.submit({s: random_action(m, rng) for s, m in bt.pending().items()})
+            if bt.ended:
+                break
+            assert not [x for x in compare(bt, truth(bt)) if x[0] in ("efectos", "turnos", "cambios", "lado", "clima", "campo")]
+            for tr in bt.tr.values():
+                obs, _ = encode(tr)
+                assert obs.shape == (OBS_DIM,) and 0 <= obs[OBS_DIMS[1]:].min() and obs[OBS_DIMS[1]:].max() <= 1
+                seen.update(e for team in tr.mons.values() for m in team.values() for e in m.effects)
+                for where, t in tr.timers.items():
+                    low, high = tr.left(t)
+                    exact[where[1] if isinstance(where, tuple) else where, low == high] += 1
+        bt.close()
+    assert set(seen) == set(EFFECTS), seen                          # la prueba ejercita todos los efectos
+    assert {w for w, _ in exact} == {"weather", "terrain", "trickroom", *SIDE_CONDS}, exact
+    assert exact["weather", False] and exact["reflect", False]      # y la duda sobre un objeto rival
+
+
+def test_hidden_item_leaves_two_possible_durations():
+    def rain(item):
+        tr = Tracker("p1")
+        tr.feed(["|poke|p2|Pelipper, L50|", "|switch|p2a: Pelipper|Pelipper, L50|100/100"] + item +
+                ["|-weather|RainDance|[from] ability: Drizzle|[of] p2a: Pelipper", "|turn|1"])
+        return tr
+    left = lambda tr: tr.left(tr.timers["weather"])
+    end = ["|-weather|RainDance|[upkeep]", "|upkeep", "|turn|2"]
+    tr = rain([])
+    assert left(tr) == (5, 8)
+    tr.feed(end)
+    assert left(tr) == (4, 7)
+    tr.feed(end * 4)
+    assert left(tr) == (3, 3)                       # sigue lloviendo tras cinco turnos: llevaba la roca
+    assert left(rain(["|-item|p2a: Pelipper|Damp Rock"])) == (8, 8)
+    assert left(rain(["|-item|p2a: Pelipper|Life Orb"])) == (5, 5)
+
+
+def test_taunt_counts_from_the_next_action():
+    def taunt(before):
+        tr = Tracker("p1")
+        tr.feed(["|switch|p1a: A|Amoonguss, L50|100/100", "|switch|p2a: G|Grimmsnarl, L50|100/100", "|turn|1", *before,
+                 "|move|p2a: G|Taunt|p1a: A", "|-start|p1a: A|move: Taunt", "|upkeep", "|turn|2"])
+        return tr
+    remaining = lambda tr: tr.left(tr.mons["p1"]["A"].effects["taunt"])[0]
+    assert remaining(taunt([])) == 2 and remaining(taunt(["|move|p1a: A|Pollen Puff|p2a: G"])) == 3
+    tr = taunt([])
+    tr.feed(["|switch|p1a: B|Incineroar, L50|100/100"])
+    assert not tr.mons["p1"]["A"].effects and not tr.mons["p1"]["B"].effects

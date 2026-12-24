@@ -33,19 +33,15 @@ import torch.nn.functional as F
 from .. import config
 from ..agents.heuristic import HeuristicAgent
 from ..data import replays
-from ..data.validation import read_pool
 from ..memory import peak_mb, rss_mb
-from ..sim.actions import N_ACT
+from ..sim.actions import N_ACT, random_action
 from ..sim.battle import Battle, Bridge
-from ..sim.obs import encode
-from ..agents.mcts import MCTSAgent
-from ..dist.serde import pack_masks
-from ..sim.actions import random_action
+from ..sim.obs import OBS_DIMS, OBS_VERSION, encode
 from .model import NEG, PolicyValueNet, cond_mask_b
-from .neural_agent import NeuralAgent
+from .neural_agent import NeuralAgent, load_net
+from .simulate import CACHE, KIND, simulated, team_pools
 
 log = logging.getLogger("pilot")
-KIND = {"preview": 0, "move": 1, "switch": 2}
 
 
 @contextmanager
@@ -70,53 +66,6 @@ def reservation(root: Path):
 
 
 # ---- datos ---------------------------------------------------------------------
-def collect(pool: list[str], n_games: int, seed: int, eps: float, teacher: str = "heuristic", iterations: int = 200):
-    """Partidas del profesor contra sí mismo; estados con ruido ε, etiqueta = acción del profesor (como bc._collect).
-
-    `mcts`: la búsqueda decide los turnos (iteraciones fijas: reproducible y sin depender del reloj); la selección
-    de equipo y los cambios obligados los decide su heurística."""
-    rng = np.random.default_rng(seed)
-    bridge = Bridge()
-    make = HeuristicAgent
-    if teacher == "mcts":
-        from ..data.store import Store
-        store = Store(read_only=True)
-        make = lambda k: MCTSAgent(k, iterations=iterations, store=store)
-    experts = {"p1": make(seed), "p2": make(seed + 1)}
-    rows = []
-    for g in range(n_games):
-        bt = Battle(bridge, pool[rng.integers(len(pool))], pool[rng.integers(len(pool))], seed=[seed, g, 1, 2])
-        traj = {"p1": [], "p2": []}
-        k = 0
-        while not bt.ended and k < 120:
-            acts = {}
-            for s, m in bt.pending().items():
-                obs, masks = encode(bt.tr[s])
-                label = experts[s].act(bt.tr[s], obs, masks)
-                lab = list(label) + [0, 0] if masks["kind"] != "preview" else list(label)
-                traj[s].append([obs.astype(np.float16), pack_masks(masks), KIND[masks["kind"]], np.array(lab[:4], np.int16), 0.0])
-                acts[s] = random_action(masks, rng) if rng.random() < eps else label
-            bt.submit(acts)
-            k += 1
-        for s in ("p1", "p2"):
-            z = 1.0 if bt.winner == s else -1.0 if bt.winner else 0.0
-            n = len(traj[s])
-            for i, r in enumerate(traj[s]):
-                r[4] = z * 0.97 ** (n - 1 - i)
-            rows += traj[s]
-        bt.close()
-    bridge.close()
-    return rows
-
-
-def from_sim(rows) -> dict:
-    cols = list(zip(*rows))
-    mask = np.stack(cols[1]).astype(np.float32)
-    return {"obs": np.stack(cols[0]).astype(np.float32), "ma": mask[:, :N_ACT], "mb": mask[:, N_ACT:2 * N_ACT],
-            "ctx": mask[:, 2 * N_ACT:2 * N_ACT + 1], "pick": mask[:, -6:], "kind": np.array(cols[2], np.int64),
-            "act": np.stack(cols[3]).astype(np.int64), "ret": np.array(cols[4], np.float32)}
-
-
 def from_decisions(ds) -> dict:
     z35, z1, z6 = np.zeros(N_ACT, np.float32), np.zeros(1, np.float32), np.zeros(6, np.float32)
     return {"obs": np.stack([d.obs for d in ds]).astype(np.float32),
@@ -279,11 +228,18 @@ def evaluate(net, d: dict) -> dict:
             "acciones": {k: t for k, (h, t) in hits.items()}}
 
 
-def train(net, d: dict, epochs: int, bs: int, lr: float, vf: float, seed: int, evals: dict) -> list[dict]:
+def selection_score(row: dict) -> float:
+    """Media de las NLL de validación simulada y real. Las correcciones no cuentan: elegir por ellas favorecería memorizarlas."""
+    return float(np.mean([row[k]["nll_por_accion"] for k in ("simuladas", "reales") if k in row]))
+
+
+def train(net, d: dict, epochs: int, bs: int, lr: float, vf: float, seed: int, evals: dict, patience: int = 0) -> list[dict]:
+    """Con `patience` > 0 se queda con la mejor época de validación y para tras ese número de épocas sin mejorar."""
     torch.manual_seed(seed)
     opt = torch.optim.Adam(net.parameters(), lr=lr)
     n = len(d["obs"])
     hist = []
+    best, state = None, None
     for ep in range(epochs):
         net.train()
         perm = torch.randperm(n)
@@ -298,6 +254,15 @@ def train(net, d: dict, epochs: int, bs: int, lr: float, vf: float, seed: int, e
         row = {"epoca": ep + 1, "perdida_train": round(tot / n, 4), **{k: evaluate(net, e) for k, e in evals.items()}}
         log.info(json.dumps(row, ensure_ascii=False))
         hist.append(row)
+        if patience:
+            score = selection_score(row)
+            if best is None or score < best[0]:
+                best, state = (score, ep), {k: v.clone() for k, v in net.state_dict().items()}
+            elif ep - best[1] >= patience:
+                break
+    if state is not None:
+        net.load_state_dict(state)
+        hist[best[1]]["elegida"] = True
     net.eval()
     return hist
 
@@ -358,7 +323,7 @@ def initialize_stage(net, path, fmt, teams, manifest):
         raise ValueError("Hash del piloto incorrecto")
     if "observation" in ck:
         from ..serve.compat import fingerprint
-        if ck["observation"] != fingerprint():
+        if ck["observation"] != fingerprint(net.obs_version):
             raise ValueError("Vocabulario incompatible")
     net.load_state_dict(ck["state"])
     return sha
@@ -377,13 +342,17 @@ def main():
     ap.add_argument("--epochs", type=int, default=8)
     ap.add_argument("--bs", type=int, default=256)
     ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--patience", type=int, default=0, help="parada temprana por validación; 0 conserva la última época")
     ap.add_argument("--eps", type=float, default=0.15)
     ap.add_argument("--games", type=int, default=0, help="solo tras la selección del modelo")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--data-seed", type=int, help="semilla de las partidas simuladas; por defecto, la de entrenamiento")
+    ap.add_argument("--sim-cache", action="store_true", help="guardar y reutilizar las simuladas por bloques en data/sim")
     ap.add_argument("--teacher", choices=("heuristic", "mcts"), default="heuristic", help="quién etiqueta las simuladas")
     ap.add_argument("--iterations", type=int, default=200, help="iteraciones de MCTS por decisión (profesor)")
     ap.add_argument("--out", default=None)
     ap.add_argument("--init", help="pilot.pt del que continuar con el mismo reparto")
+    ap.add_argument("--obs", type=int, choices=tuple(OBS_DIMS), help="versión de la observación que usa la red; por defecto, la última")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     fmt = config.DEFAULT_FORMAT
@@ -397,8 +366,7 @@ def main():
             raise ValueError("Peso o número de hilos no válido")
         torch.set_num_threads(min(a.threads, os.cpu_count() or 1))
         t0 = time.perf_counter()
-        pool_path = str(config.pool_path(fmt))
-        from ..data.partitions import bucket, digest
+        from ..data.partitions import digest
         if bool(a.real) != bool(a.manifest):
             raise ValueError("Usar --real y --manifest juntos")
         if out.exists():
@@ -408,17 +376,20 @@ def main():
         if a.teach and not lessons["train"]:
             raise ValueError("La exportación no contiene decisiones de entrenamiento")
         real_tr, real_ev, real_info = real_split(a.real, a.manifest) if a.real else ([], [], {})
-        pools = {name: [] for name in ("train", "validation", "test")}
-        for _, team in read_pool(pool_path):
-            pools[bucket(digest(sorted(team.split("]"))))].append(team)
-        if not all(pools.values()):
-            raise ValueError("Faltan equipos reservados")
+        pools = team_pools(fmt)
         teams = {k: [digest(t) for t in v] for k, v in pools.items()}
-        net = PolicyValueNet()
+        if a.init:              # se continúa con la observación de la red de partida
+            net = load_net(torch.load(a.init, weights_only=True, map_location="cpu"))
+            if a.obs and a.obs != net.obs_version:
+                raise ValueError("--obs no puede cambiar la observación de --init")
+        else:
+            net = PolicyValueNet(obs_version=a.obs or OBS_VERSION)
         parent = initialize_stage(net, a.init, fmt, teams, real_info.get("manifest")) if a.init else None
-        sim_tr = from_sim(collect(pools["train"], a.sim_train, a.seed, a.eps, a.teacher, a.iterations))
+        data_seed = a.seed if a.data_seed is None else a.data_seed
+        cache = CACHE if a.sim_cache else None
+        sim_tr = simulated(pools["train"], a.sim_train, data_seed, a.eps, a.teacher, a.iterations, cache)
         # Mantener las mismas etiquetas de validación al cambiar de profesor.
-        sim_ev = from_sim(collect(pools["validation"], a.sim_eval, a.seed + 50000, a.eps))
+        sim_ev = simulated(pools["validation"], a.sim_eval, data_seed + 50000, a.eps, cache=cache)
         t_data = time.perf_counter() - t0
         train_d, source_info = mixture(sim_tr, from_decisions(real_tr) if real_tr else {}, a.real_weight)
         if lessons["train"]:
@@ -433,7 +404,7 @@ def main():
             evals["reales"] = tensors(from_decisions(real_ev))
         before = {k: evaluate(net, e) for k, e in evals.items()}
         t1 = time.perf_counter()
-        hist = train(net, train_d, a.epochs, a.bs, a.lr, 0.5, a.seed, evals)
+        hist = train(net, train_d, a.epochs, a.bs, a.lr, 0.5, a.seed, evals, a.patience)
         t_train = time.perf_counter() - t1
         rss_after_train = rss_mb()
         t2 = time.perf_counter()
@@ -442,14 +413,14 @@ def main():
         out.mkdir(parents=True, exist_ok=False)
         from ..serve.compat import fingerprint
         torch.save({"state": net.state_dict(), "format": fmt, "version": f"pilot-{fmt}", "args": vars(a),
-                    "observation": fingerprint()}, out / "pilot.pt")
+                    "observation": fingerprint(net.obs_version)}, out / "pilot.pt")
         report = {
-            "formato": fmt, "semilla": a.seed, "argumentos": vars(a),
+            "formato": fmt, "observacion": net.obs_version, "semilla": a.seed, "argumentos": vars(a),
             "sha256": hashlib.sha256((out / "pilot.pt").read_bytes()).hexdigest(),
             "parent_sha256": parent, "validation_teacher": "heuristic",
             "datos": {"equipos": teams, "simuladas_train_decisiones": int(len(sim_tr["obs"])), "simuladas_eval_decisiones": int(len(sim_ev["obs"])),
                       "reales": real_info, "ensenadas": teach_info, "fuentes_sim_real": source_info, "train_total": int(len(train_d["obs"]))},
-            "antes": before, "historia": hist, "final": hist[-1] if hist else None, "contra_heuristico": vs,
+            "antes": before, "historia": hist, "final": next((h for h in hist if h.get("elegida")), hist[-1] if hist else None), "contra_heuristico": vs,
             "parametros": sum(p.numel() for p in net.parameters()),
             "recursos": {"memoria_pico_mb": peak_mb(), "memoria_tras_entrenar_mb": rss_after_train,
                          "segundos": {"datos": round(t_data, 1), "entrenamiento": round(t_train, 1), "partidas": round(t_vs, 1),

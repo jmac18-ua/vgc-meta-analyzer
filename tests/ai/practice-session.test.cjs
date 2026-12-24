@@ -220,6 +220,40 @@ test('el tipo mostrado cuenta el clima, la habilidad y la mecánica, sin gastar 
   assert.equal(battle.log.length, log);
 });
 
+test('la transcripción explica el daño: porcentaje, golpes, causas y por qué no hay daño', () => {
+  const {Transcript} = require('../../sim/practice.cjs');
+  const out = [], t = new Transcript(out);
+  for (const line of ['|switch|p1a: Urshifu|Urshifu, L50, M|200/200', '|switch|p2a: Incineroar|Incineroar, L50, M|100/100', '|switch|p2b: Gengar|Gengar, L50, M|100/100', '|turn|1',
+    '|move|p1a: Urshifu|Surging Strikes|p2a: Incineroar',
+    '|-supereffective|p2a: Incineroar|1', '|-crit|p2a: Incineroar', '|-damage|p2a: Incineroar|70/100', '|-damage|p2a: Incineroar|40/100', '|-damage|p2a: Incineroar|11/100',
+    '|move|p2a: Incineroar|Flare Blitz|p1a: Urshifu', '|-resisted|p1a: Urshifu|1', '|-damage|p1a: Urshifu|151/200',
+    '|-damage|p2a: Incineroar|3/100|[from] Recoil', '|-damage|p1a: Urshifu|150/200 brn|[from] brn', '|-heal|p1a: Urshifu|163/200 brn|[silent]', '|-damage|p1a: Urshifu|162/200 brn|[from] item: Rocky Helmet|[of] p2a: Incineroar',
+    '|swap|p2a: Incineroar|1|', '|-heal|p2b: Incineroar|28/100|[from] item: Sitrus Berry',
+    '|move|p1a: Urshifu|Close Combat|p2b: Incineroar', '|-activate|p2b: Incineroar|move: Protect', '|-immune|p2a: Gengar', '|-miss|p1a: Urshifu|p2a: Gengar', '|-damage|p2b: Incineroar|0 fnt', '|faint|p2b: Incineroar']) t.feed(line);
+  assert.deepEqual(out.slice(4), ['Tú · Urshifu usa Surging Strikes', 'Rival · Incineroar pierde 89 % (queda 11 %) · 3 golpes · muy eficaz · crítico',
+    'Rival · Incineroar usa Flare Blitz', 'Tú · Urshifu pierde 24 % (queda 76 %) · poco eficaz', 'Rival · Incineroar pierde 8 % (queda 3 %) por el retroceso',
+    'Tú · Urshifu pierde 1 % (queda 75 %) por la quemadura', 'Tú · Urshifu recupera 7 % (queda 82 %)', 'Tú · Urshifu pierde 1 % (queda 81 %) por Rocky Helmet',
+    'Rival · Incineroar recupera 25 % (queda 28 %) por Sitrus Berry', 'Tú · Urshifu usa Close Combat', 'Rival · Incineroar se protege', 'Rival · Gengar es inmune',
+    'Tú · Urshifu falla el ataque contra Gengar', 'Rival · Incineroar pierde 28 % (queda 0 %)', 'Rival · Incineroar cae']);
+});
+
+test('la vida de la transcripción coincide con la del tablero durante partidas completas', {skip}, () => {
+  const {Game} = require('../../sim/practice.cjs');
+  for (let g = 0; g < 8; g++) {
+    const game = new Game({teams: [pool()[g][1], pool()[g + 70][1]], format: REGG, seed: [g, 2, 3, 4], validate: false});
+    let n = g, s = game.act([0, 1, 2, 3]);
+    for (let k = 0; !s.ended && k < 60; k++) {
+      s = game.act(s.options.map(list => (n = (n * 1103515245 + 12345) % 2147483648) % list.length));
+      for (const [side, list] of [['Tú', s.field.mine.slice(0, 2)], ['Rival', s.field.foes]]) for (const m of list) {
+        const line = m && m.hp && game.log.findLast(x => x.startsWith(side + ' · ' + m.name + ' ') && /queda|entra/.test(x));
+        const left = line && /queda (\d+) %/.exec(line);
+        if (left) assert.equal(Number(left[1]), m.hp, line);
+      }
+    }
+    assert.ok(s.log.length <= 80);
+  }
+});
+
 test('caducidad y cierre del simulador', {skip: httpSkip}, async t => {
   if (!enoughMemory()) return t.skip('memoria libre insuficiente para practicar');
   const call = await server(t, 400);

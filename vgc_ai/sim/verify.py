@@ -2,7 +2,7 @@
 
 Juega partidas con el puente Node y, tras cada decisión, compara lo que reconstruye el tracker de cada jugador
 con el estado interno de Showdown (`truth`): especie y forma de los activos, PS, estado, cambios de
-características, teracristal, clima, campo, Espacio Raro y condiciones de lado. Lo propio se compara con el
+características, teracristal, clima, campo, Espacio Raro, condiciones de lado, efectos temporales y turnos que quedan. Lo propio se compara con el
 valor exacto; lo del rival con lo que el jugador puede ver (PS en %, disfraz de Ilusión).
 
     python -m vgc_ai.sim.verify --games 100 --agent heuristic
@@ -19,12 +19,12 @@ import numpy as np
 from .. import config
 from .actions import random_action
 from .battle import Bridge, Battle
-from .tracker import BOOST_KEYS, SIDE_CONDS, WEATHER_ALIAS
+from .tracker import BOOST_KEYS, EFFECT_TURNS, EFFECTS, SIDE_CONDS, WEATHER_ALIAS
 from ..data.dex import to_id
 
-# Volátiles que la observación no modela (A5): se cuentan para documentar el alcance, no son discrepancias.
+# Volátiles que la observación no modela: se cuentan para documentar el alcance, no son discrepancias.
 VOLATILE_IGNORE = {"stall", "protect", "detect", "lockedmove", "mustrecharge", "choicelock", "twoturnmove", "flinch",
-                   "fakeout"}
+                   "fakeout", "perishsong", *EFFECTS}
 
 
 def truth(bt: Battle) -> dict:
@@ -80,6 +80,15 @@ def compare(bt: Battle, real: dict) -> list[tuple[str, str]]:
                     out.append(("cambios", f"{where}: {t['species']} {diff}"))
                 if bool(m.terastallized) != bool(t["tera"]) or (t["tera"] and m.tera_type != t["tera"]):
                     out.append(("tera", f"{where}: {m.terastallized}/{m.tera_type} ≠ {t['tera']}"))
+                seen = {"perish" if v == "perishsong" else v for v in t["volatiles"]} & set(EFFECTS)
+                if seen != set(m.effects):
+                    out.append(("efectos", f"{where}: {sorted(m.effects)} ≠ {sorted(seen)} ({t['species']})"))
+                turns = real[side]["effects"][slot]
+                for e in seen & set(m.effects):
+                    got = tr.left(m.effects[e])[0] if e in EFFECT_TURNS else m.effects[e] if e == "perish" else None
+                    want = min(turns.get("perishsong", 0), 3) if e == "perish" else turns.get(e)
+                    if got is not None and got != want:
+                        out.append(("turnos", f"{where}: a {e} le quedan {want} y el tracker cuenta {got}"))
         # campo
         weather = WEATHER_ALIAS.get(to_id(real["weather"]), "")
         if tr.weather != weather:
@@ -89,6 +98,13 @@ def compare(bt: Battle, real: dict) -> list[tuple[str, str]]:
             out.append(("campo", f"{viewer} t{real['turn']}: «{tr.terrain}» ≠ «{terrain}»"))
         if tr.trick_room != ("trickroom" in real["pseudo"]):
             out.append(("espacio raro", f"{viewer} t{real['turn']}: {tr.trick_room}"))
+        clocks = [("weather", real["left"]["weather"]), ("terrain", real["left"]["terrain"]), ("trickroom", real["left"].get("trickroom", 0))]
+        clocks += [((side, c), real[side]["left"].get(c, 0)) for side in ("p1", "p2") for c in SIDE_CONDS]
+        for where, want in clocks:
+            low, high = tr.left(tr.timers.get(where))
+            forever = where == "weather" and to_id(real["weather"]) in ("desolateland", "primordialsea")
+            if not low <= want <= high and not forever:
+                out.append(("turnos", f"{viewer} t{real['turn']}: a {where} le quedan {want} y el tracker cuenta {low}–{high}"))
         for side in ("p1", "p2"):
             for cond in SIDE_CONDS:
                 if (cond in tr.side_cond[side]) != (cond in real[side]["conditions"]):

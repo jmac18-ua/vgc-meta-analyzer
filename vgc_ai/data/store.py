@@ -1,8 +1,10 @@
 """Repositorio de datos: SQLite por defecto, PostgreSQL si DATABASE_URL=postgresql://..."""
 from __future__ import annotations
+import re
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -15,6 +17,7 @@ class Store:
         self.url = url or config.DATABASE_URL
         self.pg = self.url.startswith(("postgres://", "postgresql://"))
         self._lock = threading.RLock()
+        self._writing = False
         if self.pg:  # pragma: no cover - requiere servidor PostgreSQL
             import psycopg
             self.conn = psycopg.connect(self.url, autocommit=False)
@@ -50,9 +53,30 @@ class Store:
     def execute(self, sql: str, params: Iterable[Any] = ()) -> list[tuple]:
         with self._lock:
             cur = self.conn.cursor()
-            cur.execute(self._q(sql), tuple(params))
-            rows = cur.fetchall() if cur.description else []
+            try:
+                cur.execute(self._q(sql), tuple(params))
+                rows = cur.fetchall() if cur.description else []
+            except Exception:       # A13: PostgreSQL rechaza todo lo posterior a un error hasta deshacer
+                if not self._writing:
+                    self.conn.rollback()
+                raise
+            if self.pg and not self._writing and cur.description:
+                self.conn.commit()  # una lectura no deja la transacción abierta
             return rows
+
+    @contextmanager
+    def transaction(self):
+        """Todo o nada: un fallo a mitad no deja borrada la versión anterior ni a medias la nueva."""
+        with self._lock:
+            self._writing = True
+            try:
+                yield
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
+            finally:
+                self._writing = False
 
     def commit(self) -> None:
         with self._lock:
@@ -64,7 +88,7 @@ class Store:
         info, data = chaos["info"], chaos["data"]
         if info.get("metagame") != fmt or info.get("cutoff") != cutoff:
             raise ValueError("El formato o corte de Smogon no coincide con la petición")
-        with self._lock:
+        with self.transaction():
             old = self.execute("SELECT id FROM snapshots WHERE format=? AND cutoff=? AND month=?", (fmt, cutoff, month))
             if old:
                 self.execute("DELETE FROM snapshots WHERE id=?", (old[0][0],))
@@ -87,7 +111,6 @@ class Store:
                         if w > 1e-6:
                             rows.append((sid, species, kind, name, w / total if kind != "teammate" else float(w)))
                 cur.executemany(ins_d, rows)
-            self.conn.commit()
             return sid
 
     # ---- lectura ---------------------------------------------------------
@@ -97,8 +120,10 @@ class Store:
         if month:
             q += " AND month=?"
             args.append(month)
-        rows = self.execute(q + " ORDER BY month DESC LIMIT 1", args)
-        return rows[0][0] if rows else None
+        rows = self.execute(q.replace("SELECT id", "SELECT id, month"), args)
+        # A6: `local` (datos sin conexión) solo se usa si no hay ningún mes real. Como texto iría el primero.
+        best = max(rows, key=lambda r: (bool(re.fullmatch(r"\d{4}-\d{2}", r[1])), r[1]), default=None)
+        return best[0] if best else None
 
     def snapshot(self, sid):
         rows = self.execute("SELECT format, cutoff, month FROM snapshots WHERE id=?", (sid,))
@@ -122,11 +147,10 @@ class Store:
     def save_pool(self, sid: int, teams: list[tuple[str, str]]) -> None:
         from .validation import validate
         validate([packed for _, packed in teams], self.snapshot(sid)["format"])
-        with self._lock:
+        with self.transaction():
             self.execute("DELETE FROM team_pool WHERE snapshot_id=?", (sid,))
             cur = self.conn.cursor()
             cur.executemany(self._q("INSERT INTO team_pool VALUES (?,?,?,?)"), [(sid, i, a, p) for i, (a, p) in enumerate(teams)])
-            self.conn.commit()
 
     def load_pool(self, sid: int) -> list[tuple[str, str]]:
         return [(a, p) for a, p in self.execute("SELECT archetype, packed FROM team_pool WHERE snapshot_id=? ORDER BY idx", (sid,))]

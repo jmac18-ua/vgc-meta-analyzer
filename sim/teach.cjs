@@ -34,6 +34,16 @@ function read(game, cmd, options) {
   return {index, labels: options.map((list, i) => list[index[i]]?.label || 'Acción automática')};
 }
 
+/** Jugadas que conviene mirar: ataques sin efecto por tipo o contra el propio compañero. Solo avisa; no es una lección. */
+function doubtsOf(options, index) {
+  return index.flatMap((n, i) => {
+    const o = options[i]?.[n];
+    if (o?.kind !== 'move' || o.status) return [];
+    if (o.eff === 0) return [`${o.name} no hace nada a tu ${o.to} por su tipo`];
+    return o.target < 0 ? [`${o.name} va contra su propio ${o.to}`] : [];
+  });
+}
+
 /** Lo que la IA sabía antes de decidir. Nunca incluye objetos, movimientos ni reservas del jugador no vistos. */
 function view(game) {
   const b = game.battle, dex = b.dex, preview = b.requestState === 'teampreview';
@@ -55,7 +65,7 @@ function timeline(input) {
       from = game.log.length;
       const options = choicesOf(game);
       const {index, labels} = read(game, cmd, options);
-      current = {step: steps.length, ...view(game), options: options.map(l => l.map(o => o.label)), acts: options.map(l => l.map(act)), chosen: labels, chosenIndex: index, log: []};
+      current = {step: steps.length, ...view(game), options: options.map(l => l.map(o => o.label)), acts: options.map(l => l.map(act)), chosen: labels, chosenIndex: index, doubts: doubtsOf(options, index), log: []};
       steps.push(current);
     }
     apply(game, side, cmd);
@@ -115,7 +125,7 @@ function run(input) {
   if (input?.op === 'check') return verify(input);
   throw new UserError('Operación desconocida.');
 }
-module.exports = {timeline, verify, exportGame, run, UserError};
+module.exports = {timeline, verify, doubtsOf, exportGame, run, UserError};
 
 if (require.main === module) {
   let text = '';

@@ -97,3 +97,74 @@ def test_taught_weights_are_capped_and_fixes_have_no_value():
     assert w[-1] / w[-2] == pytest.approx(.25)
     assert (w * 2).sum() == pytest.approx(2 * (n + 2) / 2, rel=1e-3)
     assert data["value_w"][-2] == 0 and data["value_w"].sum().item() == pytest.approx(n + 2, rel=1e-3)
+
+
+def test_reserved_split_matches_the_panel():
+    code = "const t=s=>parseInt(require('crypto').createHash('sha256').update('vgc-teach:'+s).digest('hex').slice(0,8),16)%5===0;console.log(JSON.stringify([...Array(50).keys()].map(i=>t(String(i)))))"
+    js = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30).stdout)
+    assert js == [teach.split_of(str(i)) == "validation" for i in range(50)] and teach.LIMITS["reserveEvery"] == 5
+
+
+def match(scores, rejected=0, low=.5):
+    games = [{"pair": i, "score": s} for i, x in enumerate(scores) for s in (x, x)]
+    return {"pairs": len(scores), "games_detail": games, "winrate": float(np.mean(scores)), "rejected": {"a": rejected, "b": 0}, "ci95_pair_bootstrap": [low, 1.]}
+
+
+def test_adoption_rule():
+    from vgc_ai.train.teach_trial import decide, enough
+    good = {"parent": match([.2, .3] * 10), "control": match([.25, .3] * 10), "taught": match([.4, .5] * 10)}
+    nll = {"control": 1.6, "taught": 1.61}
+    assert decide(good, match([.6] * 20), nll)["adoptar"]
+    assert not decide(good, match([.6] * 20), nll, rehearsal=True)["adoptar"]
+    assert not decide(good, match([.6] * 20, rejected=1), nll)["comprobaciones"]["legalidad"]
+    assert not decide(good, match([.6] * 20, low=.4), nll)["comprobaciones"]["no_retrocede"]
+    assert not decide(good, match([.6] * 20), {"control": 1.6, "taught": 1.7})["adoptar"]
+    same = decide(dict(good, taught=good["parent"]), match([.5] * 20), nll)
+    assert not same["comprobaciones"]["mejora_heuristico"] and not same["comprobaciones"]["atribuible"]
+    assert len(enough({"train": [], "validation": []})) == 3
+
+
+def test_early_stopping_keeps_the_best_epoch(monkeypatch):
+    import torch
+    from vgc_ai.train import pilot
+    net = torch.nn.Linear(1, 1)
+    scores = iter([1.5, 1.2, 1.3, 1.4, 1.1])
+    seen = []
+
+    def fake(net, _):
+        seen.append(net.weight.detach().clone())
+        return {"nll_por_accion": next(scores)}
+    monkeypatch.setattr(pilot, "evaluate", fake)
+    monkeypatch.setattr(pilot, "partial", lambda net, b: (net(b["obs"])[:, 0], None, net(b["obs"])[:, 0], None))
+    d = {"obs": torch.ones(4, 1), "policy_w": torch.ones(4), "value_w": torch.ones(4), "ret": torch.zeros(4)}
+    hist = pilot.train(net, d, 5, 4, .1, .5, 1, {"simuladas": None}, patience=2)
+    assert len(hist) == 4 and hist[1]["elegida"] and torch.equal(net.weight, seen[1])
+
+
+def test_merge_keeps_pairs_as_the_sampling_unit():
+    from vgc_ai.train.teach_trial import merge, pair_scores
+    one, two = match([0., 1., .5]), match([1., 1., .5], rejected=2)
+    m = merge([one, two])
+    assert m["games"] == 12 and m["pairs"] == 3 and m["rejected"]["a"] == 2 and m["winrate"] == round(2 / 3, 4)
+    assert pair_scores(m).tolist() == [.5, 1., .5]
+    # Repetir la misma red no estrecha el intervalo: las parejas de equipos son la unidad.
+    assert merge([one, one])["ci95_pair_bootstrap"] == merge([one])["ci95_pair_bootstrap"]
+
+
+def test_simulated_shards_split_and_resume(tmp_path, monkeypatch):
+    from vgc_ai.train import simulate
+    calls = []
+
+    def fake(pool, n, seed, eps, teacher, iterations):
+        calls.append(seed)
+        return [[np.full(3, seed, np.float16), np.zeros(200, np.uint8), 1, np.array([1, 2, 0, 0], np.int16), .5]] * n
+    monkeypatch.setattr(simulate, "collect", fake)
+    monkeypatch.setattr(simulate, "from_sim", lambda rows: {"obs": np.stack([r[0] for r in rows]).astype(np.float32), "act": np.stack([r[3] for r in rows]).astype(np.int64)})
+    monkeypatch.setattr(simulate, "SHARD", 4)
+    run = lambda **k: simulate.simulated(["x"], 10, 100, .1, cache=tmp_path, **k)
+    run(part=(0, 2)), run(part=(1, 2))
+    assert sorted(calls) == [100, 110, 120]
+    d = run()
+    assert len(calls) == 3 and d["obs"][:, 0].tolist() == [100] * 4 + [110] * 4 + [120] * 2
+    simulate.simulated(["x"], 10, 100, .1, "mcts", cache=tmp_path)
+    assert len(calls) == 6, "otro profesor no reutiliza los bloques"

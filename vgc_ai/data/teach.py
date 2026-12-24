@@ -22,13 +22,15 @@ from ..sim.tracker import Tracker
 from .replays import Decision
 
 SCHEMA = "vgc-teach/1"
+# Reparto y mínimos compartidos con el panel (src/ai/teach.ts).
+LIMITS = json.loads((Path(__file__).parents[1] / "resources" / "teach.json").read_text("utf8"))
 # Peso de cada fila dentro de la fuente. Una corrección señala un fallo concreto; la jugada propia es un ejemplo más.
 WEIGHT = {"fix": 1.0, "good": 0.5, "player": 0.25}
 
 
 def split_of(group: str) -> str:
     """Una de cada cinco parejas de equipos se reserva para medir. Las revanchas caen siempre en el mismo lado."""
-    return "validation" if int(hashlib.sha256(("vgc-teach:" + group).encode()).hexdigest()[:8], 16) % 5 == 0 else "train"
+    return "validation" if int(hashlib.sha256(("vgc-teach:" + group).encode()).hexdigest()[:8], 16) % LIMITS["reserveEvery"] == 0 else "train"
 
 
 def action_of(tr: Tracker, masks: dict, cmd: str) -> list[int] | None:

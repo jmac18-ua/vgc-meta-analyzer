@@ -57,6 +57,23 @@ test('cada decisión de la IA muestra lo que sabía y no los datos ocultos del j
   assert.equal(JSON.stringify(record), frozen);
 });
 
+test('avisa de los ataques sin efecto o contra el compañero, y solo de esos', {skip}, () => {
+  const {timeline, doubtsOf} = require('../../sim/teach.cjs');
+  const move = extra => ({kind: 'move', name: 'Close Combat', status: false, target: 1, to: 'Basculegion', eff: 0, ...extra});
+  const one = o => doubtsOf([[o]], [0]);
+  assert.deepEqual(one(move()), ['Close Combat no hace nada a tu Basculegion por su tipo']);
+  assert.deepEqual(one(move({target: -2, eff: undefined, to: 'Kingambit'})), ['Close Combat va contra su propio Kingambit']);
+  for (const fine of [move({eff: 0.5}), move({eff: undefined, target: 0, to: ''}), move({status: true, target: -2, eff: undefined}), {kind: 'switch', name: 'Kingambit'}, {kind: 'pass'}])
+    assert.deepEqual(one(fine), []);
+  assert.deepEqual(doubtsOf([[move()], [move()]], [-1, 0]).length, 1, 'una acción automática no avisa');
+  // En partidas reales coincide con las acciones elegidas y la vista previa nunca avisa.
+  const {steps} = timeline(playOut(3));
+  for (const s of steps) assert.equal(s.doubts.length, s.preview ? 0 : s.acts.filter((l, i) => {
+    const a = l[s.chosenIndex[i]];
+    return a?.kind === 'move' && !a.status && (a.eff === 0 || a.target < 0);
+  }).length);
+});
+
 test('una corrección debe ser legal en el simulador', {skip}, () => {
   const {timeline, verify} = require('../../sim/teach.cjs');
   const {teams, record} = playOut(5);
@@ -137,6 +154,11 @@ test('API: marcar, archivar, corregir y exportar', {skip}, async t => {
   assert.equal((await call(`/teach/${id}/lessons`, {step: 1, selection: [99, 0]})).status, 400);
   assert.equal((await call(`/teach/${id}/lessons`, {step: 1, selection: [0, 0], reason: 'x'})).status, 400);
   assert.equal((await call('/teach/no')).status, 404);
+  const summary = (await call('/teach/summary')).body;
+  assert.equal(summary.fixes, 1);
+  assert.deepEqual(summary.reasons, [{reason: 'seleccion', count: 1, notes: ['mejor así']}]);
+  const {train, reserved, groups} = summary.formats[0].goals;
+  assert.deepEqual([summary.formats[0].format, summary.formats[0].ready, train.have + reserved.have, groups.have], [REGG, false, 1, 1]);
   const [report] = require('../../scripts/teach-export.cjs').run(REGG, process.env.VGC_TEACHING, path.join(dir, 'out'));
   assert.deepEqual([report.partidas, report.correcciones, report.buenas, report.errores], [1, 1, 1, []]);
   const line = fs.readFileSync(report.archivo, 'utf8');

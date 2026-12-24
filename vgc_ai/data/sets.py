@@ -66,6 +66,12 @@ class SetSampler:
             self._memo[k] = self.store.distribution(self.sid, species, kind, limit)
         return self._memo[k]
 
+    def base_ability(self, species: str, rng: random.Random) -> str:
+        """Habilidad con la que empieza una especie. Smogon publica las megas aparte, con la habilidad ya transformada."""
+        names = (dex.species(species, self.dex_format) or {}).get("abilities") or ["pressure"]
+        own = {dex.to_id(n) for n in names}
+        return _choice(rng, [(n, w) for n, w in self.dist(species, "ability") if n in own]) or dex.to_id(names[0])
+
     def sample(self, species: str, rng: random.Random, moves_seen=(), item_seen: str | None = None,
                unavailable_items=()) -> PokemonSet:
         seen = [dex.to_id(m) for m in moves_seen]
@@ -84,6 +90,7 @@ class SetSampler:
         info = dex.species(species, self.dex_format) or {}
         if info.get("item"):  # forma Mega: el equipo lleva la especie base con su megapiedra
             species, item = info["team"], info["item"]
+            ability = self.base_ability(species, rng)
         return PokemonSet(species, item, ability, mv[:4], nature, evs, tera)
 
     def top_sets(self, species: str, moves_seen=(), item_seen: str | None = None, k: int = 3) -> list[PokemonSet]:

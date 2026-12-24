@@ -1,6 +1,6 @@
 // Enseñar a la IA (34). Archivo permanente de prácticas y correcciones del jugador, separado del historial público y de
 // las 30 revisiones recientes. Los datos se convierten con scripts/teach-export.cjs y vgc_ai/data/teach.py.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,6 +19,13 @@ export const trainable = (format: string) => {
 };
 /** Las revanchas repiten equipos: comparten grupo para no repartirse entre entrenamiento y validación. */
 export const groupOf = (teams: string[]) => createHash('sha256').update([...teams].sort().join('\n')).digest('hex').slice(0, 24);
+
+// Mínimos y reparto compartidos con el entrenamiento (vgc_ai/data/teach.py).
+const LIMITS = JSON.parse(readFileSync('vgc_ai/resources/teach.json', 'utf8')) as
+  { reserveEvery: number, minFixes: number, minReserved: number, minGroups: number };
+/** Las correcciones de estas parejas de equipos no se entrenan: sirven para medir. Igual que `split_of` en Python. */
+export const reserved = (group: string) =>
+  parseInt(createHash('sha256').update('vgc-teach:' + group).digest('hex').slice(0, 8), 16) % LIMITS.reserveEvery === 0;
 
 export class TeachStore {
   readonly file: string;
@@ -71,6 +78,23 @@ export class TeachStore {
     const rows = this.use(db => db.prepare('SELECT step,turn,labels,verdict,reason,note,saved FROM lessons WHERE game=? ORDER BY step').all(id)) as Row[];
     return rows.map(r => ({ step: Number(r.step), turn: Number(r.turn), labels: JSON.parse(String(r.labels)) as string[],
       verdict: r.verdict as Lesson['verdict'], reason: String(r.reason), note: String(r.note), saved: String(r.saved) }));
+  }
+  /** Avance hacia un entrenamiento con garantías, por reglamento con red, y fallos que más se repiten. */
+  summary() {
+    const rows = this.use(db => db.prepare(`SELECT g.format,g.grp,l.reason,l.note,l.saved FROM lessons l JOIN games g ON g.id=l.game
+      WHERE l.verdict='fix' ORDER BY l.saved DESC`).all()) as Row[];
+    const formats = [...new Set(rows.map(r => String(r.format)))].filter(trainable).map(format => {
+      const own = rows.filter(r => r.format === format), held = own.filter(r => reserved(String(r.grp))).length;
+      const goals = [['train', own.length - held, LIMITS.minFixes], ['reserved', held, LIMITS.minReserved],
+        ['groups', new Set(own.map(r => r.grp)).size, LIMITS.minGroups]] as const;
+      return { format, label: rule(format)?.label ?? format, ready: goals.every(([, have, need]) => have >= need),
+        goals: Object.fromEntries(goals.map(([id, have, need]) => [id, { have, need }])) };
+    });
+    const reasons = REASONS.map(reason => {
+      const own = rows.filter(r => r.reason === reason);
+      return { reason, count: own.length, notes: own.map(r => String(r.note)).filter(Boolean).slice(0, 3) };
+    }).filter(r => r.count).sort((a, b) => b.count - a.count);
+    return { fixes: rows.length, formats, reasons };
   }
   /** Una lección por decisión: guardar otra vez sustituye la anterior. */
   teach(id: string, l: Omit<Lesson, 'saved'>) {

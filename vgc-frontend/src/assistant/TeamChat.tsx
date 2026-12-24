@@ -6,7 +6,7 @@ import {useEffect,useRef,useState} from 'react'
 type Format={id:string,label:string,build:boolean,teams:number}
 type BuildState={packed?:string,keep:string[],style:string,threats:string[],exclude:string[],avoid:string[],speed:string}
 type Alternative={packed:string,text:string,added:string[],removed:string[],score:number,
-  explanations:{synergy:string[],speed:string[],damage:string[],meta?:string[],weaknesses?:string[]},outside?:string[]}
+  explanations:{synergy:string[],speed:string[],damage:string[],meta?:string[],weaknesses?:string[]},outside?:string[],changes?:string[]}
 // Análisis del equipo frente al meta (sim/meta.cjs): debilidades de tipo, funciones que faltan y cruces calculados.
 type Analysis={notes:string[],source:{month:string,cutoff:number,battles:number}|null}
 type Turn={role:'user'|'assistant',text:string,alternatives?:Alternative[],understood?:string[],before?:number,analysis?:Analysis,decided?:Record<number,'accepted'|'rejected'>}
@@ -16,7 +16,7 @@ export type ChatPreset={key:number,format?:string,packed?:string}
 const EMPTY:BuildState={keep:[],style:'',threats:[],exclude:[],avoid:[],speed:''}
 const THREAT:Record<string,string>={rain:'lluvia',sun:'sol',sand:'arena',snow:'nieve','trick-room':'espacio raro',tailwind:'viento afín'}
 const species=(packed?:string)=>packed?packed.split(']').map(p=>{const f=p.split('|');return f[1]||f[0]}):[]
-const EXAMPLES=['Mantén estos dos y mejora el cruce contra lluvia','Quiero un equipo de espacio raro','Sin Incineroar y más rápido','Contra sol, mantén Flutter Mane']
+const EXAMPLES=['Quiero un equipo de sol con Charizard','Añade Rillaboom','Me gana siempre Incineroar','Quiero Sorpresa y más velocidad','Mantén estos dos y mejora el cruce contra lluvia']
 
 export default function TeamChat({api,preset,onEdit,onClose}:{api:string,preset?:ChatPreset,
   onEdit:(packed:string,format:string)=>void,onClose:()=>void}){
@@ -37,7 +37,7 @@ export default function TeamChat({api,preset,onEdit,onClose}:{api:string,preset?
   },[preset?.key])
   useEffect(()=>{end.current?.scrollIntoView?.({block:'nearest'})},[turns.length])
   const team=species(state.packed)
-  const latest=[...turns].reverse().find(t=>t.alternatives)
+  const latest=[...turns].reverse().find(t=>t.alternatives?.length)
   const remember=()=>setHistory(h=>[...h.slice(-29),{state,turns}])
   const decide=(list:Turn[],n:number,how:'accepted'|'rejected')=>list.map(t=>t===latest?{...t,decided:{...t.decided,[n]:how}}:t)
 
@@ -50,7 +50,7 @@ export default function TeamChat({api,preset,onEdit,onClose}:{api:string,preset?
       const data=await response.json().catch(()=>({}))
       if(!response.ok || data.failure) throw Error(data.failure||'No se pudo proponer un equipo.')
       remember()
-      setTurns(t=>[...t,{role:'user',text},{role:'assistant',text:'',alternatives:data.alternatives,understood:data.understood,before:data.before,analysis:data.analysis}])
+      setTurns(t=>[...t,{role:'user',text},{role:'assistant',text:data.reply||'',alternatives:data.alternatives,understood:data.understood,before:data.before,analysis:data.analysis}])
       setState(data.state);setMessage('');setSelected([])
     }catch(e){setError(e instanceof Error?e.message:'Error inesperado')}
     finally{setWorking(false)}
@@ -63,9 +63,11 @@ export default function TeamChat({api,preset,onEdit,onClose}:{api:string,preset?
   }
   function reject(alt:Alternative,n:number){
     remember()
-    setState({...state,avoid:[...new Set([...state.avoid,...alt.added])]})
+    // Rechazar un cambio de set no veta al Pokémon que ya estaba.
+    const fresh=alt.added.filter(name=>!team.includes(name))
+    setState({...state,avoid:[...new Set([...state.avoid,...fresh])]})
     setTurns(t=>[...decide(t,n,'rejected'),{role:'user',text:`Rechazo la alternativa ${n+1}.`},
-      {role:'assistant',text:`No volveré a proponer ${alt.added.join(' ni ')} mientras no lo pidas. Escribe qué quieres cambiar o pide otra propuesta.`}])
+      {role:'assistant',text:`${fresh.length?`No volveré a proponer ${fresh.join(' ni ')} mientras no lo pidas. `:''}Escribe qué quieres cambiar o pide otra propuesta.`}])
   }
   function undo(){
     const last=history[history.length-1]
@@ -106,7 +108,7 @@ export default function TeamChat({api,preset,onEdit,onClose}:{api:string,preset?
       {turns.map((turn,i)=>turn.role==='user'
         ? <p key={i} className="vgc-turn user">{turn.text}</p>
         : <div key={i} className="vgc-turn">
-          {turn.understood && <p className="vgc-hint">Entendido: {turn.understood.join(' ')}</p>}
+          {turn.understood && turn.understood.length>0 && <p className="vgc-hint">Entendido: {turn.understood.join(' ')}</p>}
           {turn.text && <p>{turn.text}</p>}
           {turn.analysis && turn.analysis.notes.length>0 && <details className="vgc-alt"><summary>Debilidades del equipo actual frente al meta</summary>
             <ul>{turn.analysis.notes.map((x,k)=><li key={k}>{x}</li>)}</ul>
@@ -115,7 +117,8 @@ export default function TeamChat({api,preset,onEdit,onClose}:{api:string,preset?
           {turn.alternatives?.map((alt,n)=><article key={n} className="vgc-alt">
             <h4>Alternativa {n+1}{turn.before||alt.score?` · cruce ${turn.before} → ${alt.score}`:''}</h4>
             <p><strong>{species(alt.packed).join(' · ')}</strong></p>
-            <p>{alt.added.length?'Entra: '+alt.added.join(', '):''}{alt.removed.length?' · Sale: '+alt.removed.join(', '):''}{alt.outside?.length?' · Fuera de la colección: '+alt.outside.join(', '):''}</p>
+            <p>{alt.added.length&&alt.removed.length?'Entra: '+alt.added.join(', '):''}{alt.removed.length?' · Sale: '+alt.removed.join(', '):''}{alt.outside?.length?' · Fuera de la colección: '+alt.outside.join(', '):''}</p>
+            {alt.changes && alt.changes.length>0 && <ul>{alt.changes.map((x,k)=><li key={k}>{x}</li>)}</ul>}
             <details open={n===0}><summary>Por qué</summary>
               <h5>Sinergia</h5><ul>{alt.explanations.synergy.map((x,k)=><li key={k}>{x}</li>)}</ul>
               <h5>Velocidad</h5><ul>{alt.explanations.speed.map((x,k)=><li key={k}>{x}</li>)}</ul>

@@ -24,6 +24,8 @@ Se eligió el 35 %. El 70 % acertó algo más la primera elección de cada hueco
 
 ## Evaluación competitiva
 
+**Nota del 23/12.** Los equipos de esta evaluación empezaban con la habilidad de su megaevolución. Las cifras se conservan como histórico. La [tarea 35](ia-vgc.md#registro-de-cambios) recoge la referencia con equipos corregidos.
+
 Se usaron Showdown Champions 71f3f31, estadísticas M-C de noviembre a 1760, una colección de 100 equipos legales (huella 7fafceb1e435), 20 parejas sorteadas con semilla 20261217, semillas de combate 7 y 19 y cuatro combinaciones de lado y equipo por pareja y semilla. Cero equipos idénticos al conjunto de generación del piloto. Ocho comparten las seis especies con configuraciones diferentes. MCTS usó 200 iteraciones. El 6/40 histórico del primer piloto se conserva como referencia aparte.
 
 | Red | Rival | Victorias / 160 | % | IC 95 % Wilson | IC 95 % por parejas | p50 / p95 red (ms) | p50 / p95 rival (ms) |

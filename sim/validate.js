@@ -7,6 +7,13 @@ const dex = Dex.forFormat(format); // Champions: megas y especies propias del mo
 const output = names ? names.map(name => dex.species.get(name).baseSpecies) : teams.map(text => {
   const team = Teams.unpack(text);
   if (!team || team.length !== 6) return ['Se requieren seis Pokémon'];
-  return validator.validateTeam(team) || [];
+  const given = team.map(set => set.ability);
+  const problems = validator.validateTeam(team) || [];
+  // Showdown acepta la habilidad de la megaevolución y la cambia por la de la forma base. Aquí es un error de datos (35).
+  team.forEach((set, i) => {
+    if (dex.abilities.get(given[i]).id !== dex.abilities.get(set.ability).id)
+      problems.push(`${set.species} no puede empezar con la habilidad ${given[i]}`);
+  });
+  return problems;
 });
 process.stdout.write(JSON.stringify(output));

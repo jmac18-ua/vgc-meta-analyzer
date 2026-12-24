@@ -4,7 +4,7 @@ import numpy as np
 import torch
 
 from ..agents.base import Agent
-from .model import PolicyValueNet, policy_step
+from .model import OBS_VERSION, PolicyValueNet, obs_version_of, policy_step
 
 KIND = {"preview": 0, "move": 1, "switch": 2}
 
@@ -22,7 +22,7 @@ def masks_to_tensors(masks: dict):
 
 
 def load_net(ckpt: dict | None = None, d: int = 96, layers: int = 2) -> PolicyValueNet:
-    net = PolicyValueNet(d=d, layers=layers)
+    net = PolicyValueNet(d=d, layers=layers, obs_version=obs_version_of(ckpt["state"]) if ckpt else OBS_VERSION)
     if ckpt:
         net.load_state_dict(ckpt["state"])
     net.eval()

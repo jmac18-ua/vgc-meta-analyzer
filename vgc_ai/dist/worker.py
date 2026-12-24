@@ -11,6 +11,7 @@ from ..agents.heuristic import HeuristicAgent
 from ..sim.battle import Battle, Bridge
 from ..sim.obs import encode
 from ..sim.rewards import RewardTracker
+from ..train.model import obs_version_of
 from ..train.neural_agent import NeuralAgent, load_net
 from .matchmaker import Matchmaker
 from ..telemetry import Telemetry
@@ -91,7 +92,10 @@ class SelfPlayWorker:
         v = self.ckpts.latest_version()
         if v is not None and v != self.version:       # recarga en caliente: no se reinicia el worker
             ck = self.ckpts.load(v)
-            self.net.load_state_dict(ck["state"])
+            if obs_version_of(ck["state"]) != self.net.obs_version:     # run anterior a la versión 2 de la observación
+                self.net = load_net(ck, **self.net_kw)
+            else:
+                self.net.load_state_dict(ck["state"])
             self.version = v
             log.info("worker %d -> checkpoint v%d", self.id, v)
 

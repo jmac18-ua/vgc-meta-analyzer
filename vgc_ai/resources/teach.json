@@ -1,0 +1,6 @@
+{
+  "reserveEvery": 5,
+  "minFixes": 60,
+  "minReserved": 12,
+  "minGroups": 10
+}

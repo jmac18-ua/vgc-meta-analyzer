@@ -105,6 +105,21 @@ test('editor de M-C y M-D: reglas propias de cada uno (prohibiciones de M-C)', {
   assert.ok(!same.some(x => /Assault Vest/.test(x.message)), 'M-D no prohíbe el Chaleco Asalto');
 });
 
+test('importar en Champions: Floette se reconoce y lo prohibido se explica en español', {skip: skipNext}, () => {
+  const {parse} = require('../../sim/teams.cjs');
+  const set = (name, item) => `${name} @ ${item}\nAbility: Flower Veil\nLevel: 50\nTimid Nature\n- Moonblast\n- Protect\n- Calm Mind\n- Dazzling Gleam`;
+  for (const name of ['Floette', 'Floette-Eternal', 'Floette-Mega']) {
+    const out = parse({format: MC, text: set(name, 'Floettite')});
+    assert.equal(out.team[0].species, 'Floette-Eternal', name);
+    assert.ok(!out.issues.some(x => x.member === 0), JSON.stringify(out.issues));
+  }
+  const issues = parse({format: MC, text: set('Floette', 'Assault Vest')}).issues.filter(x => x.member === 0);
+  assert.deepEqual(issues.map(x => [x.field, x.message]), [['item',
+    'Floette no puede usar el objeto Assault Vest en Champions Reg. M-C. Sí se permite en Champions Reg. M-D.']]);
+  const pokemon = parse({format: MC, text: TEAM.replace('Kingambit @ Black Glasses', 'Dondozo @ Black Glasses')}).issues;
+  assert.ok(pokemon.some(x => x.member === 4 && /^Dondozo no está permitido en Champions Reg\. M-C\. Sí se permite/.test(x.message)), JSON.stringify(pokemon));
+});
+
 test('colección de M-C: 200 equipos válidos con su simulador, sin teratipo, ≤66 puntos', {skip: skipPool}, () => {
   const {Teams, TeamValidator, Dex} = showdown.forFormat(MC);
   const data = JSON.parse(fs.readFileSync(mcPool, 'utf8'));
@@ -161,6 +176,33 @@ test('partidas completas de M-C con megaevolución; M-A y Reg. G siguen practic�
   const regg = JSON.parse(fs.readFileSync(path.join(root, 'data/pool.json'), 'utf8')).teams;
   run([regg[0][1], regg[1][1]], REGG, () => 0);
   assert.throws(() => play({teams: [mc[0][1], mc[1][1]], format: MA}), /incompatible/);
+});
+
+test('nadie empieza con la habilidad de su megaevolución y la partida guardada se reproduce', {skip: skipPool}, () => {
+  const {Game, play} = require('../../sim/practice.cjs');
+  const {Teams, Dex} = showdown.forFormat(MC);
+  const pool = JSON.parse(fs.readFileSync(mcPool, 'utf8')).teams.map(t => t[1]);
+  const legal = set => Object.values(Dex.species.get(set.species).abilities).includes(Dex.abilities.get(set.ability).name);
+  for (let i = 0; i < 40; i += 2) {
+    const given = [pool[i], pool[i + 1]], {teams} = new Game({teams: given, format: MC, seed: [i + 1, 2, 3, 4]});
+    teams.forEach((team, side) => {
+      const before = Teams.unpack(given[side]), after = Teams.unpack(team);
+      assert.ok(after.every(legal), team);
+      assert.deepEqual(after.map(s => ({...s, ability: ''})), before.map(s => ({...s, ability: ''})), 'solo cambia la habilidad');
+    });
+  }
+  // Charizard con Mega Y no trae el sol hasta megaevolucionar.
+  const index = pool.findIndex(t => /Charizard\|[^|]*\|charizarditey\|/i.test(t));
+  assert.ok(index >= 0);
+  const team = Teams.unpack(pool[index]).map(s => s.species === 'Charizard' ? {...s, ability: 'Drought'} : s);
+  const first = play({teams: [Teams.pack(team), pool[1]], format: MC});
+  const at = team.findIndex(s => s.species === 'Charizard');
+  let state = play({selection: [at, ...[0, 1, 2, 3, 4, 5].filter(i => i !== at)].slice(0, 4)});
+  assert.ok(!state.log.some(l => /^Tú · Charizard.*(sol|Drought)/i.test(l)));
+  assert.equal(require('../../sim/practice.cjs').current().battle.p1.active[0].ability, 'blaze');
+  for (let n = 0; n < 4 && !state.ended; n++) state = play({selection: state.options.map(() => 0)});
+  const game = require('../../sim/practice.cjs').current();
+  assert.deepEqual(Game.replay(first.teams, state.record).log, game.log);
 });
 
 test('calculadora con el simulador de M-C', {skip: skipNext}, () => {

@@ -15,8 +15,8 @@ import torch.nn as nn
 
 from ..dist.checkpoints import CheckpointStore, make_store
 from ..sim.actions import SW0
-from ..sim.obs import OBS_DIM
-from ..train.model import PolicyValueNet
+from ..sim.obs import OBS_DIMS
+from ..train.model import PolicyValueNet, obs_version_of
 
 
 class Graph1(nn.Module):
@@ -52,7 +52,7 @@ def export(net: PolicyValueNet, out_dir: Path, quantize: bool = True, source: di
     net.eval()
     d = net.d
     paths = {}
-    obs = torch.zeros(2, OBS_DIM)
+    obs = torch.zeros(2, OBS_DIMS[net.obs_version])
     obs[:, :108] = torch.randint(0, 19, (2, 108)).float()
     with torch.no_grad():
         torch.onnx.export(Graph1(net), (obs,), str(out_dir / "g1.onnx"), input_names=["obs"],
@@ -71,7 +71,7 @@ def export(net: PolicyValueNet, out_dir: Path, quantize: bool = True, source: di
             paths[k + "_int8"] = q
     (out_dir / "format.txt").write_text(config.DEFAULT_FORMAT, encoding="utf8")
     import onnxruntime as ort
-    x = probes()
+    x = probes(version=net.obs_version)
     with torch.no_grad():
         ref = [t.numpy() for t in Graph1(net)(torch.from_numpy(x))]
     so = ort.SessionOptions()
@@ -88,7 +88,7 @@ def export(net: PolicyValueNet, out_dir: Path, quantize: bool = True, source: di
     parity = float(np.maximum(parity, np.abs(expected - actual).max()))
     if not np.isfinite(parity) or parity > 1e-3:
         raise RuntimeError(f"El grafo ONNX no reproduce la red de PyTorch (máx. |Δ| = {parity:.2e})")
-    write_manifest(out_dir, config.DEFAULT_FORMAT, source or {"run": None, "version": None}, parity)
+    write_manifest(out_dir, config.DEFAULT_FORMAT, source or {"run": None, "version": None}, parity, net.obs_version)
     paths["manifest"] = out_dir / "manifest.json"
     return paths
 
@@ -107,7 +107,8 @@ def main():
         ck = torch.load(a.pilot, weights_only=True, map_location="cpu")
         if ck["format"] != config.DEFAULT_FORMAT or checkpoint_matches(ck["state"]):
             raise SystemExit("Piloto incompatible")
-        if ck.get("observation", fingerprint()) != fingerprint():
+        expected = fingerprint(obs_version_of(ck["state"]))
+        if ck.get("observation", expected) != expected:
             raise SystemExit("Vocabulario incompatible")
         target = Path(a.out)
         target.mkdir(parents=True, exist_ok=False)

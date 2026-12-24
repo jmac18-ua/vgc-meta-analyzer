@@ -1,6 +1,7 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import PokemonSprite from '../PokemonSprite'
 import Actions,{describe,type Act} from './Actions'
+import Log from './Log'
 import Copilot,{type CopilotInfo} from './Copilot'
 
 // Tablero de la práctica. Solo dibuja lo que envía el simulador, que ya oculta lo que el jugador no ve.
@@ -38,6 +39,15 @@ export default function Battle({game,label,picks,busy,copilot,onPicks,onSubmit,o
   const [slot,setSlot]=useState(0)
   // Cada decisión empieza en el primer Pokémon que tiene algo que elegir.
   useEffect(()=>setSlot(Math.max(0,picks.findIndex(p=>p<0))),[game.session,game.step])
+  // Al confirmar, el botón se desactiva y el foco se pierde: se devuelve a la pregunta del turno sin mover la página.
+  const ask=useRef<HTMLHeadingElement>(null)
+  const jump=useRef(false)
+  useEffect(()=>{
+    if(busy) return
+    const active=document.activeElement
+    if(jump.current && (!active || active===document.body || active.matches(':disabled'))) ask.current?.focus({preventScroll:true})
+    jump.current=true
+  },[game.session,game.step,game.ended,busy])
   const {field,rival}=game
   const neural=rival?.agent==='neural'
   const confirm=()=>onSubmit({selection:picks,step:game.step})
@@ -51,7 +61,7 @@ export default function Battle({game,label,picks,busy,copilot,onPicks,onSubmit,o
   if(game.preview){
     const name=(i:number)=>picks[i]===undefined?'por elegir':field.mine[picks[i]].name
     return <div className="vgc-game">
-      <div className="vgc-title"><div><h2>Elige a tus cuatro</h2><p>Pulsa en orden. Los dos primeros salen al campo.</p></div><span className="vgc-badge">{versus}</span></div>
+      <div className="vgc-title"><div><h2 ref={ask} tabIndex={-1}>Elige a tus cuatro</h2><p>Pulsa en orden. Los dos primeros salen al campo.</p></div><span className="vgc-badge">{versus}</span></div>
       <div className="vgc-panel warm vgc-foes"><h3>Equipo de la IA</h3><ul>{field.foes.map((m,i)=>m && <li key={i}><PokemonSprite name={m.species}/>{m.name}</li>)}</ul></div>
       {helper}
       <div className="vgc-cards">{field.mine.map((m,i)=>{const n=picks.indexOf(i);return <button key={i} aria-pressed={n>=0} disabled={busy}
@@ -71,7 +81,7 @@ export default function Battle({game,label,picks,busy,copilot,onPicks,onSubmit,o
   const bench=field.mine.slice(field.active)
   const hp=Object.fromEntries(field.mine.map(m=>[m.name,m.hp]))
   return <div className="vgc-game"><div className="vgc-layout"><div className="vgc-main">
-      <div className="vgc-title"><h2>{game.ended?(game.winner==='Tú'?'¡Has ganado!':game.winner?'Ha ganado la IA':'Empate'):'Turno '+game.turn}</h2>
+      <div className="vgc-title"><h2 ref={game.ended?ask:undefined} tabIndex={-1}>{game.ended?(game.winner==='Tú'?'¡Has ganado!':game.winner?'Ha ganado la IA':'Empate'):'Turno '+game.turn}</h2>
         <div className="vgc-actions"><span className="vgc-badge">{versus}</span>{!game.ended && <button className="sd-link" disabled={busy} onClick={onLeave}>Abandonar</button>}</div></div>
       <Arena game={game}/>
       {fallback}
@@ -79,18 +89,18 @@ export default function Battle({game,label,picks,busy,copilot,onPicks,onSubmit,o
       {game.ended ? <div className="vgc-panel dark vgc-bar"><p><strong>{game.marks?.length?'Has marcado '+game.marks.length+(game.marks.length===1?' turno':' turnos'):'¿La IA se ha equivocado en algo?'}</strong>Enséñale qué debería haber hecho.</p>
         <div className="vgc-actions">{game.review && <button className="sd-button" onClick={onCorrect}>Corregir a la IA</button>}
           <button className="vgc-second" disabled={busy} onClick={()=>onSubmit({rematch:true})}>Revancha</button><button className="vgc-plain" onClick={onLeave}>Salir</button></div></div> : <>
-        <h3 className="vgc-ask">{replacing?'¿Quién entra?':'¿Qué hace '+(field.mine[slot]?.name||'')+'?'}</h3>
+        <h3 className="vgc-ask" ref={ask} tabIndex={-1}>{replacing?'¿Quién entra?':'¿Qué hace '+(field.mine[slot]?.name||'')+'?'}</h3>
         <div className="vgc-slots">{game.acts.map((acts,i)=><button key={i} aria-pressed={i===slot} onClick={()=>setSlot(i)}><strong>{field.mine[i]?.name}</strong><span>{describe(acts[picks[i]])}</span></button>)}</div>
         {game.acts[slot] && <Actions key={game.session+game.step+'-'+slot} acts={game.acts[slot]} value={picks[slot]} other={game.acts[1-slot]?.[picks[1-slot]]} hp={hp} disabled={busy} onPick={n=>onPicks(picks.map((v,i)=>i===slot?n:v))}/>}
         <div className="vgc-go">{ready || missing<0 || picks[slot]<0
           ? <button className="sd-button" disabled={busy || !ready} onClick={confirm}>{busy?'La IA está pensando…':ready?'Confirmar turno':'Elige una acción'}</button>
-          : <button className="sd-button" disabled={busy} onClick={()=>setSlot(missing)}>Siguiente: {field.mine[missing]?.name}</button>}</div></>}
+          : <button className="sd-button" disabled={busy} onClick={()=>{setSlot(missing);ask.current?.focus({preventScroll:true})}}>Siguiente: {field.mine[missing]?.name}</button>}</div></>}
     </div>
     <aside className="vgc-aside">
       {!game.ended && game.aiTurn!=null && <div className="vgc-panel warm"><h3>¿Ha jugado mal?</h3><p>{marked?'Marcado. Lo corriges al terminar.':'Marca '+(game.aiTurn?'su turno '+game.aiTurn:'su selección inicial')+' y sigue jugando.'}</p>
         <button className="vgc-mark" aria-pressed={marked} disabled={busy} onClick={()=>onMark(game.aiTurn!,!marked)}>{marked?'✓ Fallo marcado':'Marcar fallo de la IA'}</button></div>}
       {helper}
-      <div className="vgc-panel"><h3>Qué ha pasado</h3><ol className="vgc-log">{game.log.map((line,i)=><li key={i} className={/^Turno/.test(line)?'turn':line.startsWith('Rival')?'foe':''}>{line}</li>)}</ol></div>
+      <div className="vgc-panel"><h3>Qué ha pasado</h3><Log lines={game.log} follow/></div>
       {bench.length>0 && <div className="vgc-panel"><h3>Tu reserva</h3><ul className="vgc-bench">{bench.map((m,i)=><li key={i} className={m.hp?'':'out'}><PokemonSprite name={m.species}/><span><strong>{m.name}</strong>{m.hp?m.hp+' %':'Debilitado'}{m.status?' · '+(STATUS[m.status]||m.status):''}</span></li>)}</ul></div>}
       {details}
     </aside></div></div>

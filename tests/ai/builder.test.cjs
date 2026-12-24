@@ -83,6 +83,58 @@ test('Champions M-A: estilo, fijados por nombre, megas y sin teracristal', {skip
   }
 });
 
+test('peticiones directas: solo se toca lo que se pide', {skip}, () => {
+  const {build} = require('../../sim/builder.cjs');
+  const start = require('../../data/pool.json').teams.map(t => t[1]).find(p => names(p).includes('Incineroar') && !names(p).some(n => /^(Rillaboom|Amoonguss|Miraidon)$/.test(n)));
+  const before = names(start), ask = (message, state = {}) => build({format: REGG, state: {...state, packed: start}, message});
+  const only = (r, out, into) => { for (const alt of r.alternatives) { assert.equal(legal(REGG, alt.packed), null); assert.deepEqual([alt.removed, alt.added], [out, into]); } assert.ok(r.alternatives.length); };
+
+  only(ask('cambia a Incineroar por Rillaboom'), ['Incineroar'], ['Rillaboom']);
+  only(ask('pon Amoonguss en lugar de Incineroar'), ['Incineroar'], ['Amoonguss']);
+  for (const alt of ask('Añade a Rillaboom').alternatives) assert.deepEqual([alt.added, alt.removed.length], [['Rillaboom'], 1]);
+  // Lo fijado no sale para hacer sitio, y pedir a alguien rechazado antes lo vuelve a permitir.
+  const free = before.find(n => n !== 'Incineroar');
+  const pinned = ask('Añade a Rillaboom', {keep: before.filter(n => n !== free), avoid: ['Rillaboom']});
+  only(pinned, [free], ['Rillaboom']);
+  assert.deepEqual(pinned.state.avoid, []);
+
+  const item = ask('quiero otro objeto para Incineroar');
+  for (const alt of item.alternatives) {
+    assert.deepEqual(names(alt.packed).sort(), [...before].sort());
+    assert.match(alt.changes[0], /^Incineroar: .+ → .+\.$/);
+    assert.equal(legal(REGG, alt.packed), null);
+  }
+  assert.deepEqual(ask('me gana siempre Urshifu').state.threats.map(t => t.split('-')[0]), ['species:Urshifu']);
+});
+
+test('si no entiende o ya se cumple, lo dice y no toca el equipo', {skip}, () => {
+  const {build} = require('../../sim/builder.cjs');
+  const start = require('../../data/pool.json').teams.map(t => t[1]).find(p => names(p).includes('Incineroar') && /fakeout|Fake Out/.test(p));
+  for (const [message, reply] of [['quiero ganar', /No he entendido/], ['añade Incineroar', /ya está en el equipo/], ['quiero Sorpresa', /ya aporta Sorpresa/], ['otro objeto para Pikachu', /no está en el equipo/]]) {
+    const r = build({format: REGG, state: {packed: start}, message});
+    assert.match(r.reply, reply, message);
+    assert.deepEqual([r.alternatives, names(r.state.packed)], [[], names(start)]);
+  }
+  assert.throws(() => build({format: MA, state: {}, message: 'un equipo con Miraidon'}), /ningún set legal de Miraidon/);
+});
+
+test('funciones, resistencias y megas en Champions', {skip}, () => {
+  const {build} = require('../../sim/builder.cjs');
+  const {Teams, Dex} = sim(), dex = Dex.forFormat(MA);
+  const sets = alt => Teams.unpack(alt.packed);
+  for (const alt of build({format: MA, state: {}, message: 'Quiero un equipo con Señuelo'}).alternatives)
+    assert.ok(sets(alt).some(s => s.moves.some(m => ['followme', 'ragepowder'].includes(Dex.toID(m)))));
+  const base = build({format: MA, state: {}, message: 'equipo de sol'}).alternatives[0];
+  for (const alt of build({format: MA, state: {packed: base.packed}, message: 'que resista agua'}).alternatives) {
+    assert.equal(alt.removed.length, 1);
+    const sp = dex.species.get(alt.added[0]);
+    assert.ok(!dex.getImmunity('Water', sp) || dex.getEffectiveness('Water', sp) < 0, alt.added[0]);
+  }
+  const none = build({format: MA, state: {packed: base.packed}, message: 'sin megas'});
+  for (const alt of none.alternatives) assert.ok(sets(alt).every(s => !dex.items.get(s.item).megaStone));
+  assert.deepEqual(none.state.exclude, ['Megas']);
+});
+
 test('errores comprensibles', {skip}, () => {
   const {build, UserError} = require('../../sim/builder.cjs');
   assert.throws(() => build({format: 'gen9championsvgc2026regmd', state: {}, message: 'hola'}), /no está habilitada/);   // M-D: sin estadísticas aún

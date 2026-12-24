@@ -69,6 +69,13 @@ Para retirar el rival M-C, cerrar las prácticas, mover su carpeta de modelo fue
 
 ## Prueba de recuperación
 
+Las copias anteriores al 23/12/2026 contienen equipos de M-A y M-C que empiezan con la habilidad de su megaevolución (tarea 35) y la validación los rechaza. Tras restaurarlas, corregir cada colección en PowerShell. El comando solo cambia la habilidad y necesita `data/vgc.db`. Repetirlo sobre una colección correcta no la modifica.
+
+```powershell
+$env:VGC_FORMAT='gen9championsvgc2026regmc'; & sim/vendor/train-win/Scripts/python.exe -m vgc_ai.data.teams --repair data/pools/gen9championsvgc2026regmc.json data/pools/eval-gen9championsvgc2026regmc.json
+$env:VGC_FORMAT='gen9championsvgc2026regma'; & sim/vendor/train-win/Scripts/python.exe -m vgc_ai.data.teams --repair data/pools/gen9championsvgc2026regma.json
+```
+
 En el destino nuevo, validar primero el historial y los modelos. No ejecutar el ETL sobre la base restaurada, pues ese comando sustituye muestras. Para regenerar los datos de ejemplo en un clon vacío usar los comandos de .github/workflows/ci.yml, con la base y los equipos aislados.
 
 ```powershell

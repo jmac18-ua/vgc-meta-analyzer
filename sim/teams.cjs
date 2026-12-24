@@ -29,6 +29,25 @@ function canonical(table, value) {
   return entry && entry.exists ? entry.name : value;
 }
 
+/**
+ * Nombre de la especie tal como entra en combate. Resuelve dos casos frecuentes al importar:
+ * la forma base no existe en el reglamento y solo hay otra posible (Floette → Floette-Eternal en Champions),
+ * o el texto trae la megaevolución en lugar de la forma que lleva la megapiedra.
+ */
+function speciesName(Dex, value, item) {
+  const entry = value && Dex.species.get(value);
+  if (!entry || !entry.exists) return value;
+  if (entry.isMega) {
+    const stones = Object.entries(Dex.items.get(item).megaStone || {});
+    return stones.find(([, mega]) => mega === entry.name)?.[0] || entry.name;
+  }
+  if (entry.isNonstandard && !entry.forme && entry.otherFormes) {
+    const legal = entry.otherFormes.map(name => Dex.species.get(name)).filter(x => !x.isNonstandard && !x.isMega && !x.battleOnly);
+    if (legal.length === 1) return legal[0].name;
+  }
+  return entry.name;
+}
+
 /** Copia solo los campos competitivos conocidos y usa los nombres oficiales del reglamento. */
 function normalize(set, Dex = showdown.base().Dex, mechanics = {tera: true}) {
   if (!set || typeof set !== 'object') set = {};
@@ -36,7 +55,7 @@ function normalize(set, Dex = showdown.base().Dex, mechanics = {tera: true}) {
   const level = set.level === undefined || set.level === '' ? 50 : Number(set.level);
   const out = {
     name: str(set.name, 18),
-    species: canonical(Dex.species, str(set.species)),
+    species: speciesName(Dex, str(set.species), str(set.item)),
     item: canonical(Dex.items, str(set.item)),
     ability: canonical(Dex.abilities, str(set.ability)),
     nature: canonical(Dex.natures, str(set.nature)),
@@ -107,6 +126,29 @@ function classify(msg, set) {
   if (/\bnature\b/i.test(msg)) return {field: 'nature'};
   if (/\blevel\b/i.test(msg)) return {field: 'level'};
   return {field: 'species'};
+}
+
+/** Traduce los avisos más comunes de Showdown. El resto se muestra tal cual. */
+function spanish(message, set, format) {
+  let m;
+  if ((m = /^(.+?)'s (item|ability|move) (.+) is banned\.$/.exec(message))) {
+    const what = {item: 'el objeto', ability: 'la habilidad', move: 'el movimiento'}[m[2]];
+    return `${m[1]} no puede usar ${what} ${m[3]} en ${label(format)}.${allowedIn(message, set, format)}`;
+  }
+  if ((m = /^(.+) is banned\.$/.exec(message))) return `${m[1]} no está permitido en ${label(format)}.${allowedIn(message, set, format)}`;
+  if ((m = /^(.+) does not exist in Gen \d+\.$/.exec(message))) return `${m[1]} no está disponible en ${label(format)}.`;
+  if ((m = /^(.+) can't learn (.+?)\.$/.exec(message))) return `${m[1]} no puede aprender ${m[2]} en ${label(format)}.`;
+  if ((m = /^You must bring at least (\d+) Pokémon \(your team has (\d+)\)\.$/.exec(message))) return `El equipo necesita ${m[1]} Pokémon y tiene ${m[2]}.`;
+  return message;
+}
+function label(format) { return rules.formats[format].label || format; }
+/** Indica en qué otro reglamento del mismo simulador se admite lo prohibido, para detectar equipos de otra temporada. */
+function allowedIn(message, set, format) {
+  if (!set) return '';
+  const {sim} = rules.formats[format];
+  const names = Object.keys(rules.formats).filter(id => id !== format && rules.formats[id].sim === sim && !rules.formats[id].pending
+    && showdown.supports(id) && !(showdown.forFormat(id).TeamValidator.get(id).validateSet(clone(set), {}) || []).includes(message)).map(label);
+  return names.length ? ` Sí se permite en ${names.join(' y ')}.` : '';
 }
 
 function clone(value) {
@@ -195,7 +237,8 @@ function parse(input) {
   const sets = source(input, Teams);
   if (sets.length > MAX_MEMBERS) throw new UserError('Demasiados Pokémon en el equipo.');
   const team = sets.map(set => normalize(set, Dex, mechanics));
-  const issues = validate(team, format, Dex, mechanics);
+  const issues = validate(team, format, Dex, mechanics)
+    .map(x => ({...x, message: spanish(x.message, team[x.member], format)}));
   return {
     format, team, issues, valid: issues.length === 0, mechanics,
     practice: Boolean(rule.practice) && team.length === mechanics.teamSize,

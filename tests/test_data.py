@@ -64,3 +64,25 @@ def test_api(store):
     r = c.get("/pokemon/Incineroar/infer", params={"moves": ["fakeout"]}).json()
     assert "fakeout" in r[0]["moves"]
     assert len(c.get("/teams/generate?n=2&seed=1").json()) == 2
+
+
+def test_real_month_wins_over_local_data():
+    """A6: 'local' se ordenaba por delante de cualquier mes real."""
+    s, chaos = Store("sqlite:///:memory:"), json.load(open(CHAOS))
+    local = s.ingest_chaos(chaos, "gen9vgc2024regg", 1760, "local")
+    assert s.latest_snapshot("gen9vgc2024regg", 1760, None) == local
+    s.ingest_chaos(chaos, "gen9vgc2024regg", 1760, "2026-09")
+    last = s.ingest_chaos(chaos, "gen9vgc2024regg", 1760, "2026-10")
+    assert s.latest_snapshot("gen9vgc2024regg", 1760, None) == last
+
+
+def test_failed_ingest_keeps_the_previous_data():
+    """A13: un volcado defectuoso no puede dejar la instantánea a medias."""
+    s, chaos = Store("sqlite:///:memory:"), json.load(open(CHAOS))
+    sid = s.ingest_chaos(chaos, "gen9vgc2024regg", 1760, "2026-10")
+    before = s.usage(sid, 1000)
+    bad = dict(chaos, data=dict(chaos["data"], Roto={"usage": "no es un número"}))
+    with pytest.raises(ValueError):
+        s.ingest_chaos(bad, "gen9vgc2024regg", 1760, "2026-10")
+    s.commit()
+    assert s.latest_snapshot("gen9vgc2024regg", 1760, "2026-10") == sid and s.usage(sid, 1000) == before

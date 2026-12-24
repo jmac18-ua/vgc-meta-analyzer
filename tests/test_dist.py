@@ -100,3 +100,35 @@ def test_matchmaker_mix():
     modes = [mm.next(10, list(range(10)))["mode"] for _ in range(2000)]
     assert abs(modes.count("heur") / 2000 - 0.2) < 0.04
     assert mm.next(0, [0])["mode"] != "fsp"               # sin histórico no hay FSP
+
+
+class FakeS3:
+    """Lo mínimo de S3 que usa el almacén, con páginas de tres claves."""
+    def __init__(self):
+        self.data = {}
+
+    def put_object(self, Bucket, Key, Body):
+        self.data[Key] = Body
+
+    def delete_object(self, Bucket, Key):
+        self.data.pop(Key)
+
+    def get_object(self, Bucket, Key):
+        return {"Body": __import__("io").BytesIO(self.data[Key])}
+
+    def list_objects_v2(self, Bucket, Prefix, ContinuationToken="0"):
+        keys, i = sorted(k for k in self.data if k.startswith(Prefix)), int(ContinuationToken)
+        more = i + 3 < len(keys)
+        return {"Contents": [{"Key": k} for k in keys[i:i + 3]], "IsTruncated": more, **({"NextContinuationToken": str(i + 3)} if more else {})}
+
+
+def test_s3_store_paginates_and_prunes():
+    """A10: sin paginar no veía todas las versiones y nunca borraba las antiguas."""
+    from vgc_ai.dist.checkpoints import S3CheckpointStore
+    s = S3CheckpointStore("b", keep=5, client=FakeS3())
+    for v in range(1, 10):
+        s.save({}, v)
+    assert s.versions() == [5, 6, 7, 8, 9] and s.load()["version"] == 9
+    assert s.load_trainer(9) is None
+    s.save_trainer({"steps": 3}, 9)
+    assert s.load_trainer(9) == {"steps": 3} and s.load_trainer(8) is None

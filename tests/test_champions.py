@@ -64,6 +64,9 @@ def test_sampler_champions_megas_y_puntos(tmp_path):
     rng = random.Random(3)
     s = sampler.sample("Charizard-Mega-Y", rng)
     assert (s.species, s.item, s.tera) == ("Charizard", "charizarditey", "")
+    # Empieza con una habilidad de Charizard, no con Drought, que es la de la mega (35).
+    assert {sampler.sample("Charizard-Mega-Y", rng).ability for _ in range(40)} <= {"blaze", "solarpower"}
+    assert sampler.sample("Floette-Mega", rng).ability in {"flowerveil", "symbiosis"}
     for name in ("Incineroar", "Garchomp", "Sinistcha"):
         evs = sampler.sample(name, rng).evs
         assert max(evs) <= 32 and sum(evs) <= 66
@@ -80,6 +83,34 @@ def test_genera_equipos_validos_de_champions(tmp_path):
     assert len(rows) == 6
     assert showdown(MA, teams=[packed for _, packed, _ in rows]) == [[]] * 6
     assert all(not s.tera for _, _, sets in rows for s in sets)
+
+
+@needs_node
+@pytest.mark.skipif(not CHAOS.exists(), reason=f"falta {CHAOS.name}")
+def test_repara_colecciones_con_habilidad_de_mega(tmp_path, monkeypatch):
+    from vgc_ai.data import teams as module
+    from vgc_ai.data.validation import showdown
+    url = f"sqlite:///{tmp_path / 'stats.db'}"
+    store = Store(url)
+    sid = store.ingest_chaos(json.loads(CHAOS.read_text(encoding="utf8")), MA, 1760, "2026-06")
+    good = [[a, p] for a, p, _ in module.generate_teams(store, sid, random.Random(7), 6)]
+    mega = {"charizarditey": "drought", "floettite": "fairyaura", "gengarite": "shadowtag"}
+
+    def spoil(mon):
+        part = mon.split("|")
+        part[3] = mega.get(part[2], part[3])
+        return "|".join(part)
+
+    bad = [[a, "]".join(spoil(m) for m in p.split("]"))] for a, p in good]
+    broken = sum(x != y for (_, p), (_, q) in zip(good, bad) for x, y in zip(p.split("]"), q.split("]")))
+    assert broken and any(showdown(MA, teams=[p for _, p in bad])), "el validador debe rechazarlo"
+    path = tmp_path / "pool.json"
+    path.write_text(json.dumps({"format": MA, "cutoff": 1760, "month": "2026-06", "teams": bad}), encoding="utf8")
+    monkeypatch.setattr(module, "Store", lambda read_only: Store(url, read_only=read_only))
+    assert module.repair(path) == broken and module.repair(path) == 0
+    fixed = json.loads(path.read_text(encoding="utf8"))["teams"]
+    hide = lambda packed: [m.split("|")[:3] + m.split("|")[4:] for m in packed.split("]")]
+    assert [[a, hide(p)] for a, p in fixed] == [[a, hide(p)] for a, p in good], "solo cambia la habilidad"
 
 
 @pytest.mark.skipif(not config.pool_path(MA).exists(), reason="falta la colección de M-A")

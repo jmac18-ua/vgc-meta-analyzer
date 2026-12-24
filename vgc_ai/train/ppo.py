@@ -87,6 +87,24 @@ class Learner:
         self.log_path = Path(log_path) if log_path else None
         self.stats = {"heur_wins": [], "self_len": []}
         self.steps_seen = 0
+        self.updates_done = 0
+
+    # ---- reanudación (A8) ---------------------------------------------------
+    def state(self) -> dict:
+        return {"opt": self.opt.state_dict(), "elo": dict(self.elo.r), "arch": self.arch_hist, "stats": self.stats,
+                "steps": self.steps_seen, "updates": self.updates_done}
+
+    def restore(self, meta: dict | None = None) -> bool:
+        """Recupera Adam, Elo, ventanas y contadores de la versión cargada. Sin ese archivo conserva solo los pasos."""
+        self.steps_seen = int((meta or {}).get("steps", 0))
+        saved = self.ckpts.load_trainer(self.version)
+        if saved is None:
+            log.warning("v%d sin estado del entrenador: Adam, Elo y estadísticas empiezan de cero", self.version)
+            return False
+        self.opt.load_state_dict(saved["opt"])
+        self.elo.r, self.arch_hist, self.stats = dict(saved["elo"]), saved["arch"], saved["stats"]
+        self.steps_seen, self.updates_done = saved["steps"], saved["updates"]
+        return True
 
     # ---- recolección -------------------------------------------------------
     def collect(self, min_steps: int, timeout: float = 600) -> list[Trajectory]:
@@ -167,8 +185,10 @@ class Learner:
         ev = 1 - ((ret - torch.from_numpy(vals)).var().item() / var) if var > 0 else 0.0
         self.version += 1
         self.steps_seen += n
+        self.updates_done += 1
         self.ckpts.save({k: v.clone() for k, v in net.state_dict().items()}, self.version,
-                        {"steps": self.steps_seen, "observation": fingerprint()})   # A7: huella para la exportación
+                        {"steps": self.steps_seen, "observation": fingerprint(net.obs_version)})   # A7: huella para la exportación
+        self.ckpts.save_trainer(self.state(), self.version)
         hw = self.stats["heur_wins"][-100:]
         rated = [int(k[1:]) for k in self.elo.r if k.startswith("v")]
         elo_now = self.elo.rating(f"v{max(rated)}") if rated else 1000.0
@@ -187,7 +207,9 @@ class Learner:
                 f.write(json.dumps(out) + "\n")
         return out
 
-    def run(self, updates: int, stop=None):
+    def run(self, updates: int, stop=None, horizon: int | None = None):
+        """`horizon`: actualizaciones en las que la entropía baja hasta su valor final. Cuenta las anteriores a una
+        reanudación. Hace falta cuando `updates` no tiene fin (A9); sin él, la bajada ocupa esta ejecución."""
         for u in range(updates):
             if stop and stop.is_set():
                 break
@@ -195,6 +217,7 @@ class Learner:
             if not trajs:
                 log.warning("sin datos en el bus")
                 continue
-            r = self.update(trajs, u / max(updates - 1, 1))
+            progress = min(self.updates_done / max(horizon - 1, 1), 1.0) if horizon else u / max(updates - 1, 1)
+            r = self.update(trajs, progress)
             log.info("v%d steps=%d H=%.2f vl=%.3f kl=%.3f ev=%.2f heurWR=%s", r["version"], r["steps"], r["entropy"], r["value_loss"], r["approx_kl"],
                      r["explained_var"], None if r["winrate_vs_heuristic"] is None else round(r["winrate_vs_heuristic"], 2))

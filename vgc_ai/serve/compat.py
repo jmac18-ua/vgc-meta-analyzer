@@ -30,21 +30,32 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def fingerprint() -> dict:
-    """Huella de la observación actual: tamaño, vocabularios y el Pokédex del que salen los ids."""
+def fingerprint(version: int | None = None) -> dict:
+    """Huella de una versión de la observación (por defecto, la última): tamaño, vocabularios y el Pokédex de los ids.
+
+    La de la versión 1 conserva la forma con la que se guardó en los modelos anteriores.
+    """
     from ..sim import obs
+    version = version or obs.OBS_VERSION
     v = obs.vocab()
     joined = "\n".join(f"{k}:{','.join(sorted(v[k], key=v[k].get))}" for k in sorted(v))
-    return {"dim": obs.OBS_DIM, "tokens": obs.N_TOK, "ids": obs.N_IDS, "floats": obs.N_FLT, "field": obs.N_FIELD,
-            "vocab_sizes": obs.vocab_sizes(), "vocab_sha256": hashlib.sha256(joined.encode()).hexdigest(),
-            "actions": N_ACT}
+    out = {"dim": obs.OBS_DIMS[version], "tokens": obs.N_TOK, "ids": obs.N_IDS, "floats": obs.N_FLT, "field": obs.N_FIELD,
+           "vocab_sizes": obs.vocab_sizes(), "vocab_sha256": hashlib.sha256(joined.encode()).hexdigest(),
+           "actions": N_ACT}
+    return out if version == 1 else {**out, "version": version, "effects": list(obs.EFFECTS), "clocks": obs.N_CLOCK}
 
 
-def probes(seed: int = 0) -> np.ndarray:
+def version_of(observation: dict) -> int:
+    """Versión guardada en un modelo. Los anteriores a la 2 no la indican y se reconocen por el tamaño."""
+    from ..sim import obs
+    return next((v for v, dim in obs.OBS_DIMS.items() if dim == observation.get("dim")), obs.OBS_VERSION)
+
+
+def probes(seed: int = 0, version: int | None = None) -> np.ndarray:
     """Observaciones sintéticas reproducibles (ids válidos y flotantes en [0, 1])."""
     from ..sim import obs
     rng = np.random.default_rng(seed)
-    x = rng.random((PROBES, obs.OBS_DIM), dtype=np.float32)
+    x = rng.random((PROBES, obs.OBS_DIMS[version or obs.OBS_VERSION]), dtype=np.float32)
     sizes = obs.vocab_sizes()
     cap = min(sizes.values()) - 1
     x[:, :obs.N_TOK * obs.N_IDS] = rng.integers(0, cap, (PROBES, obs.N_TOK * obs.N_IDS))
@@ -66,17 +77,17 @@ def dex_hash(fmt):
     return sha256(config.RESOURCES / ("dex.json" if fmt == config.RULES["default"] else f"dex-{fmt}.json"))
 
 
-def write_manifest(out_dir: Path, fmt: str, source: dict, parity: float | None = None) -> dict:
+def write_manifest(out_dir: Path, fmt: str, source: dict, parity: float | None = None, version: int | None = None) -> dict:
     """Manifiesto de una exportación: reglamento, origen, huella, hashes y salidas de referencia."""
     import onnxruntime as ort
     files = {p.name: sha256(p) for p in sorted(out_dir.glob("*.onnx"))}
     so = ort.SessionOptions()
     so.intra_op_num_threads = 1
     g1 = ort.InferenceSession(str(out_dir / "g1.onnx"), so, providers=["CPUExecutionProvider"])
-    x = probes()
+    x = probes(version=version)
     la, lp, v, _, _ = g1.run(None, {"obs": x})
     manifest = {"schema": SCHEMA, "format": fmt, "label": config.rule(fmt).get("label", fmt), "source": source,
-                "observation": fingerprint(), "dex_sha256": dex_hash(fmt), "files": files,
+                "observation": fingerprint(version), "dex_sha256": dex_hash(fmt), "files": files,
                 "reference": {"seed": 0, "logits_a": la.round(5).tolist(), "logits_pick": lp.round(5).tolist(),
                               "value": v.round(5).reshape(-1).tolist()},
                 "parity_torch_onnx": parity, "exported": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -122,8 +133,10 @@ def verify(model_dir: str | Path, fmt: str | None = None, run_probes: bool = Tru
         check(f"hash {name}", f.is_file() and sha256(f) == digest, "coincide" if f.is_file() else "falta el archivo")
     if "g1.onnx" not in (m.get("files") or {}) or "g2.onnx" not in (m.get("files") or {}):
         check("grafos", False, "el manifiesto no incluye g1.onnx y g2.onnx")
-    now, then = fingerprint(), m.get("observation", {})
-    check("observación", now["dim"] == then.get("dim") and now["actions"] == then.get("actions"),
+    then = m.get("observation", {})
+    version = version_of(then)
+    now = fingerprint(version)
+    check("observación", all(now[k] == then.get(k) for k in now if k not in ("vocab_sizes", "vocab_sha256")),
           f"dim {then.get('dim')} → {now['dim']}, acciones {then.get('actions')} → {now['actions']}")
     check("vocabulario", now["vocab_sha256"] == then.get("vocab_sha256"),
           "mismo orden de ids" if now["vocab_sha256"] == then.get("vocab_sha256") else "los ids cambiaron: reexporta o reentrena")
@@ -139,7 +152,7 @@ def verify(model_dir: str | Path, fmt: str | None = None, run_probes: bool = Tru
         shape = g1.get_inputs()[0].shape
         check("entrada ONNX", shape[-1] == now["dim"], f"{shape}")
         ref = m["reference"]
-        la, lp, v, _, _ = g1.run(None, {"obs": probes(ref.get("seed", 0))})
+        la, lp, v, _, _ = g1.run(None, {"obs": probes(ref.get("seed", 0), version)})
         diff = max(float(np.abs(la - np.array(ref["logits_a"])).max()), float(np.abs(lp - np.array(ref["logits_pick"])).max()),
                    float(np.abs(v.reshape(-1) - np.array(ref["value"])).max()))
         check("salidas de referencia", diff < TOLERANCE, f"máx. |Δ| = {diff:.2e}")

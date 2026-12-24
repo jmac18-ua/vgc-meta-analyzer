@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react'
+import Log from './Log'
 
 // Revisión posterior de prácticas (12). La partida guardada no cambia: el servidor la reproduce con su semilla
 // para mostrar cada decisión, evaluarla con lo que se sabía y probar otras líneas.
@@ -82,7 +83,7 @@ export default function PracticeReview({api,preset,onClose}:{api:string,preset?:
       <p><strong>Tus Pokémon:</strong> {step.mine.join(' / ')}</p>
       <p><strong>Rival:</strong> {step.foes.join(' / ')}</p>
       <p><strong>Elegiste:</strong> {step.chosen.join(' · ')}</p>
-      <details open><summary>Qué pasó</summary><ol>{step.log.map((l,i)=><li key={i}>{l}</li>)}</ol></details>
+      <details open><summary>Qué pasó</summary><Log lines={step.log}/></details>
 
       {!step.preview && <>
         <h3>Análisis con lo que sabías</h3>
@@ -103,10 +104,10 @@ export default function PracticeReview({api,preset,onClose}:{api:string,preset?:
       <h3>Probar otra línea</h3>
       <p className="vgc-hint">Repite este turno con la misma semilla y otra elección. Con la elección original se obtiene exactamente lo que pasó.</p>
       {branch && <div className="vgc-compare">
-        <div><h4>Partida original</h4><p>{branch.original.chosen.join(' · ')}</p><ol>{branch.original.log.map((l,i)=><li key={i}>{l}</li>)}</ol>
+        <div><h4>Partida original</h4><p>{branch.original.chosen.join(' · ')}</p><Log lines={branch.original.log}/>
           <p className="vgc-hint">Después: {branch.original.after.mine.join(' / ')} · Rival: {branch.original.after.foes.join(' / ')}</p></div>
         <div><h4>Tu línea</h4>{branch.turns.map((t,k)=><div key={k}><p><strong>{t.chosen.join(' · ')}</strong> <span className="vgc-hint">· Rival: {t.rival}</span></p>
-          <ol>{t.log.map((l,i)=><li key={i}>{l}</li>)}</ol>
+          <Log lines={t.log}/>
           <p className="vgc-hint">Después: {t.mine.join(' / ')} · Rival: {t.foes.join(' / ')}{t.ended?` · ${t.winner==='Tú'?'Ganas':t.winner?'Pierdes':'Empate'}`:''}</p></div>)}</div>
         <p className="vgc-hint">{branch.note}</p>
       </div>}

@@ -336,11 +336,11 @@ def markdown(report: dict) -> str:
 
 
 def run(a: str, bs: list[str], n_pairs: int, seeds: list[int], fmt: str | None = None, label: str | None = None,
-        out_dir: Path | None = None, mcts_iterations: int = MCTS_ITERATIONS) -> dict:
+        out_dir: Path | None = None, mcts_iterations: int = MCTS_ITERATIONS, schedule_seed: int = EVAL_SEED) -> dict:
     fmt = fmt or config.DEFAULT_FORMAT
     config.require_sim(fmt)
     teams, data = load_eval_pool(fmt)
-    schedule = pairs(len(teams), n_pairs, seed=EVAL_SEED)
+    schedule = pairs(len(teams), n_pairs, seed=schedule_seed)
     t0 = time.perf_counter()
     specs = {name: AgentSpec(name, fmt, mcts_iterations) for name in dict.fromkeys([a, *bs])}
     bridge = Bridge()
@@ -349,7 +349,7 @@ def run(a: str, bs: list[str], n_pairs: int, seeds: list[int], fmt: str | None =
     finally:
         bridge.close()
     report = {"label": label or f"{a} frente a {', '.join(bs)}", "format": fmt, "format_label": config.rule(fmt).get("label", fmt),
-              "date": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "command": sys.argv, "seeds": seeds, "pairs": len(schedule),
+              "date": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "command": sys.argv, "seeds": seeds, "pairs": len(schedule), "schedule_seed": schedule_seed,
               "games_per_pair": len(ORIENTATIONS), "data": data, "code": code_fingerprint(),
               "agents": [s.info for s in specs.values()], "matchups": results,
               "memory": {"peak_rss_mb": peak_mb(), "rss_mb": rss_mb()}, "seconds": round(time.perf_counter() - t0, 1)}
@@ -369,6 +369,7 @@ def main():
     ap.add_argument("--pairs", type=int, default=50, help="parejas de equipos (4 partidas cada una por semilla)")
     ap.add_argument("--seeds", type=int, nargs="+", default=[1])
     ap.add_argument("--mcts-iterations", type=int, default=MCTS_ITERATIONS)
+    ap.add_argument("--schedule-seed", type=int, default=EVAL_SEED, help="sorteo de parejas de equipos: solo se comparan resultados con el mismo")
     ap.add_argument("--label")
     ap.add_argument("--out", default=str(config.ROOT / "runs" / "eval"))
     ap.add_argument("--make-pool", action="store_true", help="generar los equipos de evaluación y salir")
@@ -377,7 +378,8 @@ def main():
     if args.make_pool:
         print(make_eval_pool(config.DEFAULT_FORMAT, args.pool_size))
         return
-    report = run(args.a, args.b, args.pairs, args.seeds, label=args.label, out_dir=Path(args.out), mcts_iterations=args.mcts_iterations)
+    report = run(args.a, args.b, args.pairs, args.seeds, label=args.label, out_dir=Path(args.out), mcts_iterations=args.mcts_iterations,
+                 schedule_seed=args.schedule_seed)
     print(markdown(report))
     print("\n".join(report.get("files", [])))
 

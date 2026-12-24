@@ -96,3 +96,47 @@ def test_ppo_no_nan_with_singleton_minibatch(tmp_path):
     L = Learner(net, LocalBus(8), CheckpointStore(tmp_path), PPOConfig(epochs=2, minibatch=12), version=1)
     r = L.update([make_traj(13, 1)])                     # 13 = 12 + 1
     assert all(torch.isfinite(p).all() for p in net.parameters()) and np.isfinite(r["policy_loss"])
+
+
+def test_resume_restores_the_trainer(tmp_path):
+    """A8: reanudar da el mismo resultado que no haber parado."""
+    ck, cfg = CheckpointStore(tmp_path), PPOConfig(epochs=1, minibatch=64)
+    net = PolicyValueNet()
+    L = Learner(net, LocalBus(8), ck, cfg, version=1)
+    L.elo.update("v1", "heuristic", 1.0)
+    L.stats["heur_wins"].append(1.0)
+    L.update([make_traj(12, 1)])
+    saved = ck.load()
+    other = PolicyValueNet()
+    other.load_state_dict(saved["state"])
+    R = Learner(other, LocalBus(8), ck, cfg, version=saved["version"])
+    assert R.restore(saved["meta"])
+    assert R.steps_seen == 12 and R.updates_done == 1 and R.elo.r == L.elo.r and R.stats == L.stats
+    batch = [make_traj(9, 2)]
+    for learner in (L, R):
+        torch.manual_seed(5)
+        learner.ckpts = CheckpointStore(tmp_path / str(id(learner)))
+        learner.update(batch)
+    assert all(torch.equal(a, b) for a, b in zip(net.parameters(), other.parameters()))
+    # Pesos de otra versión: se avisa y solo se conservan los pasos.
+    R.ckpts, R.version = ck, 99
+    assert not R.restore({"steps": 7}) and R.steps_seen == 7
+
+
+def test_entropy_horizon_without_end(tmp_path):
+    """A9: con actualizaciones ilimitadas la entropía no bajaba nunca."""
+    L = Learner(PolicyValueNet(), LocalBus(8), CheckpointStore(tmp_path), PPOConfig())
+    seen = []
+
+    def fake(trajs, progress):
+        seen.append(progress)
+        L.updates_done += 1
+        if len(seen) == 5:
+            raise KeyboardInterrupt
+        return {"version": 1, "steps": 1, "entropy": 0, "value_loss": 0, "approx_kl": 0, "explained_var": 0, "winrate_vs_heuristic": None}
+    L.collect, L.update = (lambda n: [1]), fake
+    try:
+        L.run(10 ** 9, horizon=3)
+    except KeyboardInterrupt:
+        pass
+    assert seen == [0.0, .5, 1.0, 1.0, 1.0]

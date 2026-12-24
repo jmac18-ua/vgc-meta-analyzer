@@ -1,6 +1,6 @@
 /* Rediseño de la aplicación (33). Colores en variables para que ambos temas compartan estructura. */
-.sd{--ink:#14262b;--mut:#4c6167;--bg:#fff;--panel:#eef4f2;--raise:#fff;--line:#c9d6d2;--brand:#0c4a50;--link:#0c4a50;--on:#dcf8f2;--warm:#fbe9e4;--warmink:#8f2a17;--coral:#b93a22;--sun:#ffc83d;--track:#d5e0dd;--bar:#167a80}
-.sd.sd-dark{--ink:#eaf4f2;--mut:#b3c7c4;--bg:#0c1a1d;--panel:#15292d;--raise:#1d363b;--line:#36525a;--brand:#0c4a50;--link:#75ecd4;--on:#17494a;--warm:#3a231e;--warmink:#ffc3b3;--coral:#ff9a82;--track:#33494f;--bar:#4fc9b8}
+.sd{--ink:#14262b;--mut:#4c6167;--bg:#fff;--panel:#eef4f2;--raise:#fff;--line:#c9d6d2;--brand:#0c4a50;--link:#0c4a50;--on:#dcf8f2;--warm:#fbe9e4;--warmink:#8f2a17;--coral:#b93a22;--sun:#ffc83d;--track:#d5e0dd;--gain:#17693f;--bar:#167a80}
+.sd.sd-dark{--ink:#eaf4f2;--mut:#b3c7c4;--bg:#0c1a1d;--panel:#15292d;--raise:#1d363b;--line:#36525a;--brand:#0c4a50;--link:#75ecd4;--on:#17494a;--warm:#3a231e;--warmink:#ffc3b3;--coral:#ff9a82;--track:#33494f;--gain:#7fe0a8;--bar:#4fc9b8}
 .sd{font-size:16px;font-family:Nunito,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 .sd .sd-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px}
 .sd header{background:var(--brand);padding:12px 0}
@@ -43,6 +43,10 @@
 .sd .sd-grid button[aria-pressed=true]{background:var(--on);color:var(--ink);border-color:var(--link)}
 .sd .sd-sprite{background:var(--track)}
 .vgc-hint{font-size:15px;color:var(--mut)}
+.sd summary{min-height:28px}
+.sd th button{min-height:26px}
+.sd input[type=checkbox]{width:20px;height:20px}
+.sd input[type=range]{min-height:26px}
 .vgc-page{margin:28px 0 20px}
 .sd .vgc-page h1+p{margin-top:6px;font-size:18px;color:var(--mut)}
 .vgc-title{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px}
@@ -140,6 +144,7 @@
 .sd .vgc-moves button[aria-pressed=true]{border-color:var(--sun);box-shadow:0 0 0 2px var(--ink)}
 .vgc-moves strong{display:block;font-size:18px;font-weight:850}
 .vgc-moves span{font-size:14px;font-weight:650}
+.vgc-moves .vgc-dmg{display:block;margin-top:3px;font-weight:800}
 .vgc-did{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:9px;background:#14262b;color:#fff;font-size:13px;font-weight:700}
 .vgc-go .sd-button{width:100%;min-height:56px;font-size:18px}
 .sd .vgc-mark{min-height:48px;padding:6px 16px;border:2px solid var(--coral);border-radius:15px;background:var(--raise);color:var(--coral);font-weight:800}
@@ -147,6 +152,10 @@
 .sd .sd-work ol.vgc-log{margin:0;padding:0;display:grid;gap:5px;font-size:15px;max-height:300px;overflow:auto}
 .vgc-log .turn{font-weight:850;margin-top:4px}
 .vgc-log .foe{color:var(--warmink)}
+.vgc-log .effect{padding-left:14px;border-left:3px solid var(--line);font-size:14px;line-height:1.35}
+.vgc-log b{font-weight:800}
+.vgc-log .loss{color:var(--coral)}
+.vgc-log .gain{color:var(--gain)}
 .vgc-bench{display:grid;gap:10px}
 .vgc-bench li{display:flex;align-items:center;gap:8px;line-height:1.35;min-width:0}
 .vgc-bench strong{display:block}
@@ -154,6 +163,15 @@
 .vgc-bench li.out{opacity:.6}
 .vgc-bench.six{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 /* Enseñar */
+.vgc-summary{margin-top:18px}
+.sd .vgc-teach ul.vgc-goals{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.vgc-goals li{display:grid;grid-template-columns:1fr auto;gap:4px 12px}
+.vgc-goals :is(progress,small){grid-column:1/-1}
+.vgc-goals small{color:var(--mut);font-size:14px}
+.vgc-goals progress{appearance:none;width:100%;height:12px;border:0;border-radius:6px;overflow:hidden;background:var(--track)}
+.vgc-goals progress::-webkit-progress-bar{background:var(--track)}
+.vgc-goals progress::-webkit-progress-value{background:var(--bar);border-radius:6px}
+.vgc-goals progress::-moz-progress-bar{background:var(--bar)}
 .vgc-games{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px;margin-top:18px}
 .vgc-games small{color:var(--mut);font-size:14px}
 .sd .vgc-teach .vgc-teach-body{grid-template-columns:230px minmax(0,1fr);align-items:start;gap:22px}
@@ -165,6 +183,7 @@
 .sd .vgc-teach nav b{padding:2px 9px;border-radius:9px;font-size:13px}
 .sd .vgc-teach nav b:is(.fix,.good){background:var(--on);color:var(--ink)}
 .sd .vgc-teach nav b.mark{background:var(--warm);color:var(--warmink)}
+.sd .vgc-teach nav b.doubt{border:2px solid var(--line);color:inherit}
 .vgc-teach-body>section{display:flex;flex-direction:column;gap:18px;min-width:0}
 .vgc-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px}
 .sd .vgc-teach section :is(ul,ol){padding:0}

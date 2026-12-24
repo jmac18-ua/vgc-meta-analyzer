@@ -276,7 +276,9 @@ export function assistant(app:Express) {
         worker.send(teams ? {teams,format,rival,copilot} : toggle ? {copilot} : resume ? {peek:true} : {selection,step:Number.isInteger(step) ? step : undefined});
       });
       // El registro (con los comandos del rival) se queda en el servidor.
-      const {record:kept,...visible}=result;
+      const {record:kept,teams:mounted,...visible}=result;
+      // Se guardan los equipos tal como los montó el simulador, para poder reproducir la partida.
+      if(teams && last && Array.isArray(mounted)) last.teams=mounted as string[];
       if(kept) record=kept as PracticeRecord;
       if(last && !visible.failure) last.copilot=Boolean(visible.copilot);
       if(teams) rivals=species(visible.foes);
@@ -341,6 +343,9 @@ export function assistant(app:Express) {
   };
   app.get('/api/teach',(_req,res)=>{
     try {res.json(lessons.list());} catch(e) {teamFailure(res,e);}
+  });
+  app.get('/api/teach/summary',(_req,res)=>{
+    try { res.json(lessons.summary()); } catch { res.status(500).json({failure:'No se pudo leer el archivo de enseñanza.'}); }
   });
   app.get('/api/teach/:id',async(req,res)=>{
     try {
