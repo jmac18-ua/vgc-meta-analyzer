@@ -142,7 +142,7 @@ async function check(){
       page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
       // Exercise both successful image decoding and offline fallback without external traffic.
       await page.route('https://play.pokemonshowdown.com/sprites/**',route=>{
-        if(route.request().url().endsWith('/hooh.png')) return route.abort();
+        if(/\/hooh\.(png|gif)$/.test(route.request().url())) return route.abort(); // también la animada de reserva
         return route.fulfill({contentType:'image/png',body:Buffer.from(
           'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
       });
