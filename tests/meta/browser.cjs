@@ -51,8 +51,11 @@ async function assistant(page){
     if(ma){
       await nav('Mis equipos');
       const select=page.locator('.sd-work').getByRole('combobox',{name:'Reglamento'});
+      // Se espera a los equipos de M-A. Una opción de una lista cerrada nunca es «visible» para Playwright.
+      const teams=page.waitForResponse(r=>r.url().includes('/api/teams-local?format=gen9championsvgc2026regma'));
       await select.selectOption('gen9championsvgc2026regma');
-      await page.getByRole('option',{name:'Champions Reg. M-A',selected:true}).first().waitFor();
+      assert.ok((await teams).ok());
+      assert.equal(await select.inputValue(),'gen9championsvgc2026regma');
       const request=page.waitForRequest(r=>r.url().includes('/api/reference?'));
       await page.locator('.sd-grid article button').first().click();
       assert.equal(new URL((await request).url()).searchParams.get('format'),'gen9championsvgc2026regma');
