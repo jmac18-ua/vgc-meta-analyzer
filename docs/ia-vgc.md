@@ -179,6 +179,17 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 
 ## Registro de cambios
 
+### 24/12/2026 · Tarea 32d · Red base con 10.000 partidas, protocolo
+
+- **Motivo** — En 32c la red mejoraba con más partidas y la curva no se había frenado. La red parecía memorizar las decisiones reales, y la confirmación con 60 parejas solo detectaba mejoras de unos 8 puntos.
+- **Preguntas** — Si 10.000 partidas simuladas mejoran a 3.500, y si conviene dar menos peso a las decisiones reales.
+- **Diseño** — [base_trial.py](../vgc_ai/train/base_trial.py) entrena seis redes desde cero: peso real de 0,35 y de 0,15, con tres semillas. Todas usan la observación v2, que en 32c no perjudicó. Las 10.000 partidas incluyen las 3.500 de 32c. Mismos datos reales, validación, épocas y parada que en 32c.
+- **Selección** — 240 partidas por red contra la IA por reglas, en 60 parejas del sorteo 20261228. Se elige igual que en 32c. Las tres redes de 32c con 3.500 partidas y v2 juegan las mismas parejas como referencia de la curva, sin poder ser elegidas.
+- **Confirmación** — 960 partidas por cruce en 240 parejas del sorteo 20261229, el cuádruple que en 32c. Se aplican las mismas cuatro condiciones de 32c, sin cambios. MCTS se mide en 60 parejas y no decide.
+- **Memoria** — Con 32c, unir los bloques y las dos fuentes necesitaba el doble de memoria. Ahora se copian a un espacio reservado y las fuentes se leen por separado, con el mismo resultado.
+- **Límites conocidos antes de empezar** — Solo hay 30 equipos reservados, que dan 435 parejas posibles. Muchas de las 240 ya se jugaron en otros ensayos y todas comparten equipos, así que el intervalo por parejas es optimista. El informe añade otro que remuestrea equipos, solo como información.
+- **Resultado** — Pendiente. Esta regla se escribió antes de entrenar las redes del ensayo.
+
 ### 24/12/2026 · Ver los seis Pokémon de la IA durante el combate
 
 - **Motivo** — Petición del jugador. Tras la vista previa solo se veían los dos rivales activos, así que había que recordar a qué Pokémon podía cambiar la IA.

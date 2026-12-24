@@ -80,3 +80,24 @@ def test_compact_observations_keep_the_mixture():
     small, _ = mixture(compacted(source(4), True), compacted(source(2), True), .35)
     assert str(small["obs"].dtype) == "torch.float16" and full["obs"].dtype != small["obs"].dtype
     assert np.allclose(full["obs"], small["obs"].float(), atol=1e-3) and np.array_equal(full["policy_w"], small["policy_w"])
+
+
+def test_joined_sources_equal_the_copy():
+    import torch
+    source = lambda n: {"obs": np.random.default_rng(n).random((n, 3)).astype(np.float16), "act": np.ones((n, 4), np.int64), "kind": np.ones(n, np.int64)}
+    copy, _ = mixture(source(5), source(3), .35)
+    view, _ = mixture(source(5), source(3), .35, joined=True)
+    order = torch.randperm(8, generator=torch.Generator().manual_seed(1))
+    assert len(view["obs"]) == 8 and copy.keys() == view.keys()
+    for idx in (order, order[:3], torch.tensor([0, 1]), torch.tensor([6, 7])):
+        assert all(torch.equal(copy[k][idx], view[k][idx]) for k in copy)
+
+
+def test_team_interval_counts_shared_teams():
+    from vgc_ai.train.base_trial import by_teams, paired
+    # Un solo equipo explica toda la mejora: remuestrear parejas la da por segura y remuestrear equipos no.
+    schedule = [(0, i) for i in range(1, 11)] + [(i, i + 1) for i in range(1, 10)]
+    old, new = cross([.2] * 19), cross([.8] * 10 + [.2] * 9)
+    assert paired(new, old)["ic95"][0] > 0
+    low, high = by_teams(new, old, schedule)
+    assert low == 0 and high > paired(new, old)["ic95"][1]

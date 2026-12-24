@@ -87,6 +87,21 @@ def cat(parts: list[dict]) -> dict:
     return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]} if parts else {}
 
 
+class Joined:
+    """Dos fuentes que se leen como una sola. Equivale a unirlas, sin necesitar memoria para la copia."""
+    def __init__(self, a, b):
+        self.a, self.b = torch.from_numpy(a), torch.from_numpy(b)
+
+    def __len__(self):
+        return len(self.a) + len(self.b)
+
+    def __getitem__(self, idx):
+        first = idx < len(self.a)
+        out = torch.empty((len(idx), *self.a.shape[1:]), dtype=self.a.dtype)
+        out[first], out[~first] = self.a[idx[first]], self.b[idx[~first] - len(self.a)]
+        return out
+
+
 def tensors(d: dict) -> dict:
     return {k: torch.from_numpy(v) for k, v in d.items()}
 
@@ -130,8 +145,8 @@ def add_taught(base, stats, part, weight):
     return tensors(cat([kept, extra])), stats + [dict(rows=new, actions=int(counts.sum()), weight=round(share, 6), taught=True)]
 
 
-def mixture(sim, real, weight):
-    """Normalize each source by supervised actions for policy and by rows for value."""
+def mixture(sim, real, weight, joined=False):
+    """Normalize each source by supervised actions for policy and by rows for value. `joined` avoids copying the observations."""
     parts = [sim, real] if real else [sim]
     shares = (1 - weight, weight) if real else (1.,)
     total = sum(len(p["act"]) for p in parts)
@@ -145,6 +160,9 @@ def mixture(sim, real, weight):
         weighted.append(dict(part, policy_w=np.full(rows, share * total / actions, np.float32),
                              value_w=np.full(rows, share * total / rows, np.float32)))
         stats.append(dict(rows=rows, actions=actions, weight=share))
+    if joined and real:
+        rest = tensors(cat([{k: v for k, v in p.items() if k != "obs"} | {"obs": p["act"]} for p in weighted]))
+        return dict(rest, obs=Joined(sim["obs"], real["obs"])), stats
     return tensors(cat(weighted)), stats
 
 
@@ -398,7 +416,7 @@ def main():
         # Mantener las mismas etiquetas de validación al cambiar de profesor.
         sim_ev = simulated(pools["validation"], a.sim_eval, data_seed + 50000, a.eps, cache=cache)
         t_data = time.perf_counter() - t0
-        train_d, source_info = mixture(sim_tr, compacted(from_decisions(real_tr), a.compact) if real_tr else {}, a.real_weight)
+        train_d, source_info = mixture(sim_tr, compacted(from_decisions(real_tr), a.compact) if real_tr else {}, a.real_weight, joined=a.compact)
         if lessons["train"]:
             train_d, source_info = add_taught(train_d, source_info, taught(lessons["train"]), a.teach_weight)
         evals = {"simuladas": tensors(sim_ev)}

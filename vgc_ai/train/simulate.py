@@ -116,7 +116,7 @@ def simulated(pool: list[str], games: int, seed: int, eps: float, teacher: str =
     if cache is None:
         return from_sim(collect(pool, games, seed, eps, teacher, iterations))
     cache.mkdir(parents=True, exist_ok=True)
-    parts = []
+    files = []
     for i, (key, n, s) in enumerate(shards(pool, games, seed, eps, teacher, iterations)):
         if i % part[1] != part[0]:
             continue
@@ -129,10 +129,22 @@ def simulated(pool: list[str], games: int, seed: int, eps: float, teacher: str =
                 np.savez(f, **{k: v.astype(np.float16) if k in ("obs", "ma", "mb", "ctx", "pick") else v for k, v in rows.items()})
             os.replace(tmp, file)
             print(json.dumps({"bloque": i, "partidas": n, "filas": len(rows["obs"]), "segundos": round(time.perf_counter() - t0, 1), "pico_mb": peak_mb()}), flush=True)
+        files.append(file)
+    # Se reserva el total y se copia bloque a bloque: unirlos al final necesitaría el doble de memoria.
+    sizes = []
+    for file in files:
         with np.load(file) as z:
-            parts.append({k: v.astype(np.float32) if v.dtype == np.float16 and not (compact and k == "obs") else v
-                          for k in z.files for v in [z[k]]})
-    return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+            sizes.append(len(z["act"]))
+    out, at = {}, 0
+    for file, n in zip(files, sizes):
+        with np.load(file) as z:
+            for k in z.files:
+                v = z[k]
+                if k not in out:
+                    out[k] = np.empty((sum(sizes), *v.shape[1:]), v.dtype if v.dtype != np.float16 or (compact and k == "obs") else np.float32)
+                out[k][at:at + n] = v
+        at += n
+    return out
 
 
 def main():
