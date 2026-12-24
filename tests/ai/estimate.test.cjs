@@ -73,3 +73,21 @@ test('coincide con lo que ocurre y no cambia la partida', {skip}, () => {
   const lost = Number(/Snorlax pierde (\d+) %/.exec(a.game.log.join('\n'))[1]);
   assert.ok(lost >= a.dmg.min && lost <= a.dmg.max, `${lost} fuera de ${a.dmg.min}–${a.dmg.max}`);
 });
+
+test('una habilidad que anula el ataque solo cuenta cuando ya se conoce', {skip}, () => {
+  const mine = [mon('Raichu', ['Thunderbolt', 'Fake Out'], {ability: 'Static'}), mon('Pelipper', ['Surf'], {ability: 'Keen Eye'})];
+  const foes = ability => [mon('Jolteon', ['Protect'], {ability}), mon('Snorlax', ['Protect'], {ability: 'Immunity'})];
+  const hit = (game, name, slot = 0) => find(game.state(), slot, name, name === 'Surf' ? 0 : 1).dmg[0];
+  const game = start(mine, foes('Volt Absorb')), other = start(mine, foes('Quick Feet'));
+  assert.ok(hit(game, 'Thunderbolt').max > 0);
+  assert.deepEqual(hit(game, 'Thunderbolt'), hit(other, 'Thunderbolt'), 'no la delata');
+  game.revealed.Jolteon = {moves: [], ability: 'Volt Absorb'};
+  const before = JSON.stringify(game.battle.toJSON());
+  assert.deepEqual(hit(game, 'Thunderbolt'), {to: 'Jolteon', slot: 1, min: 0, max: 0, hp: 100, blocked: true});
+  assert.ok(hit(game, 'Fake Out').max > 0, 'los demás tipos siguen igual');
+  assert.equal(JSON.stringify(game.battle.toJSON()), before);
+  // Campo Psíquico: es público y anula los ataques con prioridad contra quien pisa el suelo.
+  game.battle.field.setTerrain('psychicterrain', game.battle.p1.active[0]);
+  assert.equal(hit(game, 'Fake Out').blocked, true);
+  assert.ok(hit(game, 'Surf', 1).max > 0);
+});

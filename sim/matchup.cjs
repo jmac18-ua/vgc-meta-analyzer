@@ -1,7 +1,7 @@
 'use strict';
 // Los dos equipos y lo que hace cada ataque en un momento de una práctica TERMINADA (34). Usa los datos reales de
 // ambos lados, también los que la IA no conocía: es para que el jugador juzgue la jugada y nunca pasa al entrenamiento.
-const {strike} = require('./estimate.cjs');
+const {strike, prepare} = require('./estimate.cjs');
 const rules = require('../vgc_ai/resources/formats.json');
 
 const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
@@ -24,17 +24,6 @@ function mon(battle, p, preview) {
     // Velocidad con la que actúa: cuenta modificadores, objeto, parálisis, clima y Viento Afín.
     speed: active ? p.getStat('spe') : null, moves: p.moveSlots.map(m => m.move), mechanic, slot: active ? p.position : null,
   };
-}
-
-/** El movimiento con los cambios de tipo, habilidad y objeto que lleva al ejecutarse. */
-function prepare(battle, user, foe, id) {
-  const move = battle.dex.getActiveMove(id);
-  battle.setActiveMove(move, user, foe);
-  battle.singleEvent('ModifyType', move, null, user, foe, move, move);
-  battle.runEvent('ModifyType', user, foe, move, move);
-  battle.singleEvent('ModifyMove', move, null, user, foe, move, move);
-  move.stopped = !battle.runEvent('ModifyMove', user, foe, move, move);      // p. ej. Anticura con un ataque que cura
-  return move;
 }
 
 /** Un ataque de dos turnos que este turno solo cargaría. */

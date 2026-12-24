@@ -5,6 +5,7 @@
 //   stdout <- {rolls, critRolls, hp, maxhp, percent:[min,max], ko, assumptions, ...} | {failure}
 const showdown = require('./showdown.cjs');           // simulador de cada reglamento (02c)
 const rules = require('../vgc_ai/resources/formats.json');
+const {prepare, blocked} = require('./estimate.cjs');
 
 class UserError extends Error {}
 const BOOSTS = ['atk', 'def', 'spa', 'spd', 'spe'];
@@ -108,21 +109,28 @@ function calc(input) {
   defender.hp = Math.max(1, Math.round(defender.maxhp * hpPercent / 100));
 
   const spreadTargets = ['allAdjacentFoes', 'allAdjacent'].includes(dexMove.target);
+  const saved = JSON.stringify(battle.toJSON());
+  const stopped = dexMove.category !== 'Status' && blocked(battle, attacker, defender, dexMove.id, () => battle.constructor.fromJSON(saved));
+  let used = dexMove, strikes = 1;
+  // Daño de un uso completo: suma los golpes de los movimientos que dan varios.
   const roll = crit => {
+    if (stopped) return {immune: true, rolls: []};
     const out = [];
     for (let r = 15; r >= 0; r--) {
       battle.randomizer = base => battle.trunc(battle.trunc(base * (100 - r)) / 100);
-      const move = battle.dex.getActiveMove(dexMove.id);
-      move.willCrit = crit;
-      move.spreadHit = Boolean(field.spread !== false && spreadTargets);
-      battle.activeMove = move;
-      battle.activePokemon = attacker;
-      battle.activeTarget = defender;
-      if (attacker.stellarBoostedTypes) attacker.stellarBoostedTypes = []; // bonificación única: igual en las 16 tiradas
-      let damage = battle.actions.getDamage(attacker, defender, move, true);
-      if (damage === false || damage === undefined) return {immune: damage === false, rolls: []};
-      if (field.friendGuard) damage = battle.trunc(damage * 0.75); // Compañerismo del aliado del defensor
-      out.push(damage);
+      let total = 0;
+      for (let n = 1; n <= strikes; n++) {
+        if (attacker.stellarBoostedTypes) attacker.stellarBoostedTypes = []; // bonificación única: igual en las 16 tiradas
+        const move = used = prepare(battle, attacker, defender, dexMove.id);
+        strikes = Array.isArray(move.multihit) ? Math.max(3, move.multihit[0]) : move.multihit || 1;
+        move.hit = n;
+        move.willCrit = crit || Boolean(dexMove.willCrit);
+        move.spreadHit = Boolean(field.spread !== false && spreadTargets);
+        const damage = battle.actions.getDamage(attacker, defender, move, true);
+        if (typeof damage !== 'number') return {immune: damage === false, rolls: []};
+        total += field.friendGuard ? battle.trunc(damage * 0.75) : damage; // Compañerismo del aliado del defensor
+      }
+      out.push(total);
     }
     return {immune: false, rolls: out};
   };
@@ -133,14 +141,15 @@ function calc(input) {
   const rolls = normal.rolls;
   const assumptions = [
     `Nivel ${attacker.level} contra nivel ${defender.level}; estadísticas calculadas por el simulador (${rule.mechanics && rule.mechanics.statPoints ? 'puntos de estadística' : 'EVs e IVs'} del set).`,
-    'Las 16 tiradas aleatorias del simulador son equiprobables; sin golpe crítico salvo en la fila de críticos.',
+    dexMove.willCrit ? 'Este movimiento siempre es crítico.' : 'Las 16 tiradas aleatorias del simulador son equiprobables; sin golpe crítico salvo en la fila de críticos.',
+    ...(strikes > 1 ? [`Suma ${strikes} golpes con la misma tirada${Array.isArray(dexMove.multihit) ? ` (puede dar de ${dexMove.multihit[0]} a ${dexMove.multihit[1]})` : ''}. La probabilidad de derrota es aproximada.`] : []),
     weather ? `Clima: ${LABEL[weather] || weather}${field.weather && field.weather !== 'none' ? '' : ' (activado por la megaevolución o la habilidad)'}.` : 'Sin clima.',
     terrain ? `Campo: ${LABEL[terrain] || terrain}.` : 'Sin campo.',
     spreadTargets ? (field.spread === false ? 'Movimiento de área contra un solo objetivo (sin reducción).' : 'Movimiento de área contra dos objetivos (×0,75).') : 'Movimiento de un solo objetivo.',
     'Efectos de entrada (Intimidación, climas) ignorados salvo que se indiquen en los modificadores o el campo.',
   ];
   return {
-    format, move: dexMove.name, category: dexMove.category, type: battle.dex.getActiveMove(dexMove.id).type,
+    format, move: dexMove.name, category: used.category, type: used.type,
     attacker: {species: attacker.species.name, item: attacker.getItem().name, ability: attacker.getAbility().name,
       stats: attacker.storedStats, tera: attacker.terastallized || '', boosts: {...attacker.boosts}},
     defender: {species: defender.species.name, item: defender.getItem().name, ability: defender.getAbility().name,

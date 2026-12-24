@@ -179,6 +179,17 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 
 ## Registro de cambios
 
+### 24/12/2026 · Tarea 14 · Daño mostrado: habilidades, tipo final y varios golpes
+
+- **Motivo** — El daño que se ve al jugar ignoraba las habilidades que anulan un tipo, aunque el rival ya las hubiera mostrado. Al corregirlo se vio que la calculadora tenía errores mayores.
+- **Errores de la calculadora** — No aplicaba el cambio de tipo ni de potencia del movimiento. Vozarrón con Piel Feérica salía como Normal y Meteorobola con lluvia también. Garrote Liana era siempre de Planta. Azote Torrencial contaba un golpe de tres y sin crítico. Absorbe Electricidad y similares no anulaban el ataque.
+- **Cambio** — [estimate.cjs](../sim/estimate.cjs) y [calc.cjs](../sim/calc.cjs) preparan el movimiento igual que al ejecutarlo y preguntan al simulador, sobre una copia, si el objetivo lo anula. La calculadora devuelve el daño de un uso completo.
+- **Información oculta** — Al jugar solo cuenta la habilidad ya revelada o la única posible de la especie. Con una habilidad desconocida el resultado no cambia, y hay una prueba de ello. También se avisa si el Campo Psíquico anula un ataque con prioridad.
+- **Alcance** — Usan esta calculadora la creación asistida, los avisos contra el metajuego, las explicaciones del copiloto y la revisión de partidas, así que sus cifras de estos ataques cambian. El entrenamiento, la IA por reglas y las redes usan otro cálculo en Python y no cambian.
+- **Pruebas** — Dos nuevas, en `calc.test.cjs` y `estimate.test.cjs`. El tiempo por turno se mantiene en unos 50 ms.
+- **Límites** — En los movimientos de 2 a 5 golpes la calculadora supone 3 y lo indica. La probabilidad de derrota con varios golpes es aproximada. No se cuentan las habilidades del compañero que atraen o bloquean ataques, como Pararrayos.
+- **Aprendizaje transferible** — Una calculadora que coincide en los casos sencillos puede fallar en los que cambian el dato de entrada. Conviene probar un ejemplo de cada mecanismo.
+
 ### 24/12/2026 · Tarea 32d · Red base con 10.000 partidas, protocolo
 
 - **Motivo** — En 32c la red mejoraba con más partidas y la curva no se había frenado. La red parecía memorizar las decisiones reales, y la confirmación con 60 parejas solo detectaba mejoras de unos 8 puntos.

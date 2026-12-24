@@ -141,3 +141,25 @@ test('ruta POST /api/calc', {skip: skip || (fs.existsSync(path.join(root, 'node_
   assert.equal((await post({format: REGG, attacker: {text: 'nada'}, defender: {text: SETS.amoonguss}})).status, 400);
   assert.equal((await post({format: 'gen9ou'})).status, 400);
 });
+
+test('tipo final, varios golpes, críticos seguros y habilidades que anulan un tipo', {skip}, () => {
+  const {calc} = require('../../sim/calc.cjs');
+  const text = (species, ability, move, item = '') => `${species}${item && ' @ ' + item}\nAbility: ${ability}\nLevel: 50\n- ${move}`;
+  const run = (attacker, defender, move, field = {}) => calc({format: REGG, attacker: {text: attacker}, defender: {text: defender}, move, field});
+  const dragonite = text('Dragonite', 'Inner Focus', 'Splash'), incineroar = text('Incineroar', 'Blaze', 'Splash');
+  const pixie = run(text('Sylveon', 'Pixilate', 'Hyper Voice'), dragonite, 'Hyper Voice'), plain = run(text('Sylveon', 'Cute Charm', 'Hyper Voice'), dragonite, 'Hyper Voice');
+  assert.deepEqual([pixie.type, plain.type], ['Fairy', 'Normal']);
+  assert.ok(pixie.rolls[0] > plain.rolls[15] * 2, 'Piel Feérica: Hada, STAB y superefectivo');
+  assert.equal(run(text('Pelipper', 'Drizzle', 'Weather Ball'), incineroar, 'Weather Ball', {weather: 'rain'}).type, 'Water');
+  assert.equal(run(text('Ogerpon-Wellspring', 'Water Absorb', 'Ivy Cudgel', 'Wellspring Mask'), incineroar, 'Ivy Cudgel').type, 'Water');
+  // Coincide con el total que quita en un turno real: tres golpes, siempre críticos.
+  const surging = run(SETS.urshifu, SETS.amoonguss, 'Surging Strikes'), one = realDamage(REGG, SETS.urshifu, [SETS.amoonguss], 'Surging Strikes', [1, 7, 11, 13])[0];
+  assert.deepEqual(surging.rolls, surging.critRolls);
+  assert.ok(surging.rolls[0] <= one * 3 * 1.18 && surging.rolls[15] >= one * 3 * .85 && surging.assumptions.some(a => /Suma 3 golpes/.test(a)));
+  for (const [move, user, foe, ability] of [['Thunderbolt', 'Raichu', 'Jolteon', 'Volt Absorb'], ['Surf', 'Pelipper', 'Gastrodon', 'Storm Drain'], ['Heat Wave', 'Charizard', 'Arcanine', 'Flash Fire'],
+    ['Hyper Voice', 'Sylveon', 'Kommo-o', 'Soundproof'], ['Earthquake', 'Garchomp', 'Rotom-Wash', 'Levitate']]) {
+    assert.equal(run(text(user, '', move), text(foe, ability, 'Splash'), move).immune, true, ability);
+  }
+  assert.equal(run(text('Raichu', '', 'Thunderbolt'), text('Jolteon', 'Quick Feet', 'Splash'), 'Thunderbolt').immune, false);
+  assert.equal(run(text('Haxorus', 'Mold Breaker', 'Surf'), text('Gastrodon', 'Storm Drain', 'Splash'), 'Surf').immune, false, 'Rompemoldes');
+});

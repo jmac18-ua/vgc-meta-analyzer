@@ -35,6 +35,31 @@ function spreads(battle, foe, format) {
   };
 }
 
+/** El movimiento con los cambios de tipo, habilidad y objeto que lleva al ejecutarse. */
+function prepare(battle, user, foe, id) {
+  const move = battle.dex.getActiveMove(id);
+  battle.setActiveMove(move, user, foe);
+  battle.singleEvent('ModifyType', move, null, user, foe, move, move);
+  battle.runEvent('ModifyType', user, foe, move, move);
+  battle.singleEvent('ModifyMove', move, null, user, foe, move, move);
+  move.stopped = !battle.runEvent('ModifyMove', user, foe, move, move);      // p. ej. Anticura con un ataque que cura
+  return move;
+}
+
+const stops = result => result === false || result === null || result === 0;
+
+/**
+ * ¿Lo anula la habilidad del objetivo (Absorbe Electricidad, Herbívoro, Insonorizar…) o el Campo Psíquico? `clone` da una
+ * copia del combate, porque comprobarlo tiene efectos: cura, sube estadísticas o activa Absorbe Fuego.
+ */
+function blocked(battle, user, foe, id, clone) {
+  if (!foe.getAbility().onTryHit && !battle.field.isTerrain('psychicterrain')) return false;
+  const probe = clone(), [a, b] = [user, foe].map(p => probe[p.side.id].active[p.position]);
+  const move = prepare(probe, a, b, id);
+  move.priority = probe.runEvent('ModifyPriority', a, b, move, move.priority);
+  return stops(probe.runEvent('TryHit', b, a, move));
+}
+
 /** Tipo con el que sale el ataque, con el clima, la habilidad y la mecánica ya aplicados. */
 function typed(battle, user, foe, id) {
   const move = battle.dex.getActiveMove(id);
@@ -98,7 +123,8 @@ function estimates(game, options) {
       for (const foe of battle.p2.active) if (foe) conceal(battle, foe, game.revealed);
       if (mod === 'mega') battle.actions.runMegaEvo(user);
       if (mod === 'tera') battle.actions.terastallize(user);
-      return {battle, user};
+      const saved = JSON.stringify(battle.toJSON());
+      return {battle, user, clone: () => Battle.fromJSON(saved)};
     })();
     return list.map(o => {
       if (o.kind !== 'move' || o.status || o.target < 0) return null;
@@ -106,10 +132,12 @@ function estimates(game, options) {
       if (move.ohko || !o.target && !AREA.includes(move.target)) return null;
       const key = [o.name, o.target, o.mod].join('|');
       if (memo.has(key)) return memo.get(key);
-      const {battle, user} = copy(o.mod);
+      const {battle, user, clone} = copy(o.mod);
       const out = battle.p2.active.flatMap((foe, k) => {
         if (!foe || foe.fainted || o.target && k !== o.target - 1) return [];
         const hp = Number.parseInt(live.p2.active[k].getHealth().shared, 10);
+        // Solo cuenta la habilidad que ya se conoce: `conceal` ha borrado la que el jugador no ha visto.
+        if (blocked(battle, user, foe, move.id, clone)) return [{to: foe.name, slot: k + 1, min: 0, max: 0, hp, blocked: true}];
         const ends = spreads(battle, foe, game.format);
         const [min, max] = [['bulky', 85, false], ['frail', 100, true]].map(([kind, roll, most]) => {
           const {hp: maxhp, ...stored} = ends[kind];
@@ -126,4 +154,4 @@ function estimates(game, options) {
   });
 }
 
-module.exports = {estimates, strike};
+module.exports = {estimates, strike, prepare, blocked};
