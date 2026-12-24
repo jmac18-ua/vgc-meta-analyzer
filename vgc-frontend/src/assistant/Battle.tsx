@@ -8,8 +8,9 @@ import Copilot,{type CopilotInfo} from './Copilot'
 export type RivalInfo={agent:string,label:string,runtime?:string,decisions?:number,model_p50_ms?:number|null,model_p95_ms?:number|null,
   rss_mb?:number|null,start_ms?:number,fallback?:number,rejected?:number,errors?:number,lastError?:string}
 type Mon={name:string,species:string,hp:number,status:string,tera:string,item?:string,ability?:string,moves?:string[]}
+type FoeMon=Mon&{state:'active'|'bench'|'fainted'|'unseen'|'out'}
 export type Game={session:string,turn:number,step:number,preview:boolean,ended:boolean,winner:string,rival?:RivalInfo,
-  mine:string[],foes:string[],options:string[][],acts:Act[][],field:{mine:Mon[],foes:(Mon|null)[],active:number,conditions:string[]},
+  mine:string[],foes:string[],foeTeam?:FoeMon[],options:string[][],acts:Act[][],field:{mine:Mon[],foes:(Mon|null)[],active:number,conditions:string[]},
   log:string[],error:string,format?:string,stale?:boolean,review?:string,aiTurn?:number|null,marks?:number[],rqid?:number|null,copilot?:CopilotInfo|null}
 const STATUS:Record<string,string>={brn:'Quemado',par:'Paralizado',slp:'Dormido',frz:'Congelado',psn:'Envenenado',tox:'Muy envenenado'}
 const ms=(n?:number|null)=>n==null?'—':n<10?n.toFixed(1).replace('.',',')+' ms':Math.round(n)+' ms'
@@ -32,6 +33,17 @@ function Arena({game}:{game:Game}){
     {field.conditions.length>0 && <p className="vgc-conditions">{field.conditions.join(' · ')}</p>}
     <div className="vgc-side" role="group" aria-label="Rival en el campo">{field.foes.map((m,i)=><Plate key={i} mon={m} side="foe"/>)}</div>
     <div className="vgc-side" role="group" aria-label="Tus Pokémon en el campo">{field.mine.slice(0,field.active).map((m,i)=><Plate key={i} mon={m} side="own"/>)}</div></div>
+}
+
+// Los seis de la IA. Hasta que sale, no se sabe si eligió a cada uno.
+const PLACE:Record<FoeMon['state'],string>={active:'En el campo',bench:'En reserva',fainted:'Debilitado',unseen:'Sin ver',out:'No participa'}
+function FoeTeam({team}:{team:FoeMon[]}){
+  const left=4-team.filter(m=>m.state!=='unseen' && m.state!=='out').length
+  return <section className="vgc-panel warm vgc-foeteam" aria-label="Equipo de la IA"><h3>Equipo de la IA</h3>
+    <p>{left>0?(left===1?'Ha elegido a uno más':'Ha elegido a '+left+' más')+' entre los que no has visto.':'Ya has visto a sus cuatro.'}</p>
+    <ul>{team.map((m,i)=><li key={i} className={m.state}><PokemonSprite name={m.species}/><span><strong>{m.name}</strong>
+      <span>{PLACE[m.state]}{(m.state==='active'||m.state==='bench') && ' · '+m.hp+' %'}</span>
+      {(m.status||m.tera) && <small>{[STATUS[m.status]||m.status,m.tera&&'Tera '+m.tera].filter(Boolean).join(' · ')}</small>}</span></li>)}</ul></section>
 }
 
 export default function Battle({game,label,picks,busy,copilot,onPicks,onSubmit,onMark,onCorrect,onLeave}:{game:Game,label:string,picks:number[],busy:boolean,copilot:boolean,
@@ -84,6 +96,7 @@ export default function Battle({game,label,picks,busy,copilot,onPicks,onSubmit,o
       <div className="vgc-title"><h2 ref={game.ended?ask:undefined} tabIndex={-1}>{game.ended?(game.winner==='Tú'?'¡Has ganado!':game.winner?'Ha ganado la IA':'Empate'):'Turno '+game.turn}</h2>
         <div className="vgc-actions"><span className="vgc-badge">{versus}</span>{!game.ended && <button className="sd-link" disabled={busy} onClick={onLeave}>Abandonar</button>}</div></div>
       <Arena game={game}/>
+      {!!game.foeTeam?.length && <FoeTeam team={game.foeTeam}/>}
       {fallback}
       {game.error && <p role="alert" className="sd-note">{game.error}</p>}
       {game.ended ? <div className="vgc-panel dark vgc-bar"><p><strong>{game.marks?.length?'Has marcado '+game.marks.length+(game.marks.length===1?' turno':' turnos'):'¿La IA se ha equivocado en algo?'}</strong>Enséñale qué debería haber hecho.</p>

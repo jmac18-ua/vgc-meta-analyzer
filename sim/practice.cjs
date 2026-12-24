@@ -78,6 +78,63 @@ class Transcript {
 }
 
 /**
+ * Los seis de la vista previa del rival y lo que el jugador sabe de cada uno. Se alimenta solo del canal del jugador:
+ * no dice a quién eligió hasta que sale, y un Pokémon con Ilusión cuenta como aquel al que imita.
+ */
+class FoeTeam {
+  constructor(base) { this.base = base; this.list = []; this.slots = {}; }
+
+  feed(line) {
+    const [, op, actor = '', value = '', health = ''] = line.split('|');
+    if (op === 'poke' && actor === 'p2') {
+      const name = value.split(',')[0];
+      this.list.push({name, species: name.replace(/-\*$/, ''), hp: 100, status: '', tera: '', seen: false});
+    }
+    if (!actor.startsWith('p2')) return;
+    const place = actor.slice(0, 3), name = actor.split(': ')[1], species = value.split(',')[0];
+    if (op === 'switch' || op === 'drag') this.enter(place, name, species, health);
+    if (op === 'replace') {                         // cae la Ilusión: el imitado vuelve a como estaba
+      const {mon, before} = this.slots[place] || {};
+      if (mon) {
+        const {hp, status, tera} = mon;
+        Object.assign(mon, before);
+        this.enter(place, name, species, '', {hp, status, tera});
+      }
+    }
+    if (op === 'swap') { const other = 'p2'+(place[2] === 'a' ? 'b' : 'a'); [this.slots[place], this.slots[other]] = [this.slots[other], this.slots[place]]; }
+    const mon = actor[2] === ':' ? this.list.find(m => m.seen && m.name === name) : this.slots[place]?.mon;
+    if (!mon) return;
+    if (['-damage', '-heal', '-sethp'].includes(op)) this.health(mon, value);
+    if (op === 'faint') Object.assign(mon, {hp: 0, status: ''});
+    if (op === '-status') mon.status = value;
+    if (op === '-curestatus') mon.status = '';
+    if (op === '-terastallize') mon.tera = value;
+    if (op === 'detailschange') mon.species = species;
+  }
+
+  enter(place, name, species, health, known) {
+    const mon = this.list.find(m => this.base(m.species) === this.base(species));
+    if (!mon) { delete this.slots[place]; return; }
+    this.slots[place] = {mon, before: {...mon}};
+    Object.assign(mon, {name, species, seen: true}, known);
+    if (health) this.health(mon, health);
+  }
+
+  health(mon, text) {
+    const [amount, status = ''] = text.split(' '), [hp, max] = amount.split('/').map(Number);
+    mon.hp = hp ? Math.ceil(100*hp/(max || 100)) : 0;
+    mon.status = status === 'fnt' ? '' : status;
+  }
+
+  /** `out`: ya se han visto los cuatro elegidos y este no es uno de ellos. */
+  view() {
+    const active = Object.values(this.slots).map(s => s?.mon), all = this.list.filter(m => m.seen).length >= 4;
+    return this.list.map(({seen, ...m}) => ({...m,
+      state: !seen ? (all ? 'out' : 'unseen') : !m.hp ? 'fainted' : active.find(a => a?.name === m.name) ? 'active' : 'bench'}));
+  }
+}
+
+/**
  * Las hojas públicas muestran la habilidad de la megaevolución. Al validar, Showdown la cambia por una de la forma base;
  * aquí se aplica ese mismo cambio para que nadie empiece con ella. Devuelve null si el equipo no es legal.
  */
@@ -147,6 +204,7 @@ class Game {
     this.log = [];
     this.transcript = new Transcript(this.log);
     this.preview = [];
+    this.foeTeam = new FoeTeam(name => this.battle.dex.species.get(name).baseSpecies);
     this.events = [];
     this.step = 0;
     this.aiTurn = null;
@@ -192,6 +250,7 @@ class Game {
           if (op === '-ability' && !/^As One/.test(seen.ability || '')) seen.ability = value === 'As One' ? 'As One (' + (/Shadow/.test(this.battle.p2.pokemon.find(p => p.name === name)?.species.name || '') ? 'Spectrier' : 'Glastrier') + ')' : value;
         }
         this.transcript.feed(line);
+        this.foeTeam.feed(line);
         if (op === 'poke' && actor === 'p2') this.preview.push(value.split(',')[0]); // vista previa pública del rival
       }
     }});
@@ -290,7 +349,7 @@ class Game {
     const describe=p=>p ? p.name+' · '+Math.ceil(100*p.hp/p.maxhp)+'% '+(p.status||'')+(p.terastallized?' · Tera '+p.terastallized:'') : '—';
     return {format:this.format,turn:b.turn,step:this.step,preview:b.requestState==='teampreview',ended:b.ended,winner:b.winner,rival:this.rivalInfo(),
       rqid:this.p1rqid,aiTurn:this.aiTurn,copilot:this.copilot ? this.copilot.view(this) : null,
-      mine:b.p1.pokemon.map(describe),foes:b.turn ? b.p2.active.map(foeView) : this.preview,
+      mine:b.p1.pokemon.map(describe),foes:b.turn ? b.p2.active.map(foeView) : this.preview,foeTeam:this.foeTeam.view(),
       options:this.options.map(list=>list.map(x=>x.label)),acts:this.acts(),field:this.field(),log:this.recent(),error,...extra};
   }
 

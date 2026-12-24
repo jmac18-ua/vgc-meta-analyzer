@@ -280,3 +280,52 @@ test('caducidad y cierre del simulador', {skip: httpSkip}, async t => {
   assert.equal(fresh.status, 200, 'tras el cierre se puede practicar de nuevo');
   assert.equal((await call({session: fresh.body.session, stop: true})).body.ended, true);
 });
+
+test('el equipo rival muestra los seis y solo lo que el jugador sabe', {skip}, () => {
+  const {Game} = require('../../sim/practice.cjs');
+  let checked = 0;
+  for (let n = 0; n < 6; n++) {
+    const game = new Game({teams: [pool()[n][1], pool()[n + 7][1]], format: REGG, seed: [n, 2, 3, 4], validate: false});
+    assert.deepEqual(game.state().foeTeam.map(m => m.state), Array(6).fill('unseen'));
+    assert.ok(game.apply('p1', 'team 1234') && game.apply('p2', 'team 3456'));
+    const entered = new Set();
+    for (let k = 0; k < 60 && !game.battle.ended; k++) {
+      const s = game.state(), team = s.foeTeam, foes = game.battle.p2.active;
+      foes.forEach(p => entered.add(p.name));
+      assert.equal(team.length, 6);
+      const seen = team.filter(m => !['unseen', 'out'].includes(m.state));
+      assert.equal(seen.length, entered.size, 'solo los que han salido');
+      assert.equal(team.filter(m => m.state === 'out').length, entered.size === 4 ? 2 : 0, 'los descartados se saben al ver a los cuatro');
+      if (!foes.some(p => p.illusion || p.name.startsWith('Zoro'))) for (const p of game.battle.p2.pokemon.filter(p => entered.has(p.name))) {
+        const m = seen.find(x => x.name === p.name);
+        if (p.fainted) { assert.equal(m.state, 'fainted'); continue; }
+        assert.equal(m.state, p.isActive ? 'active' : 'bench', p.name);
+        if (!p.isActive) continue;                  // en la reserva, lo último que se vio
+        assert.equal(m.hp, Number.parseInt(p.getHealth().shared, 10), p.name);
+        assert.equal(m.status, p.status);
+        checked++;
+      }
+      for (const side of ['p1', 'p2']) if (game.battle[side].requestState && !game.battle[side].isChoiceDone()) {
+        const list = game.choices(game.battle[side]), pick = i => list[i][(k * 7 + i * 3 + n) % list[i].length].cmd;
+        if (!list.length) continue;
+        if (!game.apply(side, pick(0) + ', ' + pick(1))) assert.ok(game.apply(side, 'default'));
+      }
+    }
+  }
+  assert.ok(checked > 40, String(checked));
+});
+
+test('el equipo rival no delata la Ilusión y la corrige al caer', {skip}, () => {
+  const {Game} = require('../../sim/practice.cjs');
+  const {Teams} = sim();
+  const zoroark = 'Zoroark-Hisui||focussash|illusion|shadowball,hypervoice,protect,nastyplot|Timid|4,,,252,,252||||50|,,,,,Normal';
+  const game = new Game({teams: [pool()[0][1], zoroark + ']' + Teams.pack(Teams.unpack(pool()[3][1]).slice(1))], format: REGG, seed: [1, 2, 3, 4], validate: false});
+  assert.ok(game.apply('p1', 'team 1234') && game.apply('p2', 'team 1234'));
+  const shown = game.battle.p2.active[0].illusion.name, find = name => game.state().foeTeam.find(m => m.name.startsWith(name));
+  assert.equal(find(shown).state, 'active');
+  assert.equal(find('Zoroark').state, 'unseen');
+  game.foeTeam.feed('|-damage|p2a: ' + shown + '|40/100 brn');
+  game.foeTeam.feed('|replace|p2a: Zoroark|Zoroark-Hisui, L50, M');
+  assert.deepEqual([find('Zoroark').state, find('Zoroark').hp, find('Zoroark').status], ['active', 40, 'brn']);
+  assert.deepEqual([find(shown).state, find(shown).hp, find(shown).status], ['unseen', 100, '']);
+});

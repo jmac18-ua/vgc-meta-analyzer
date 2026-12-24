@@ -179,6 +179,16 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 
 ## Registro de cambios
 
+### 24/12/2026 · Ver los seis Pokémon de la IA durante el combate
+
+- **Motivo** — Petición del jugador. Tras la vista previa solo se veían los dos rivales activos, así que había que recordar a qué Pokémon podía cambiar la IA.
+- **Cambio** — [practice.cjs](../sim/practice.cjs) añade `foeTeam` al estado de la partida y el panel lo dibuja bajo el campo. Cada Pokémon aparece en el campo, en reserva, debilitado o sin ver, con los últimos PS y estado conocidos. Cuando ya han salido los cuatro elegidos, los otros dos figuran como «No participa».
+- **Información oculta** — Sale solo del canal público del jugador. No indica a quién eligió la IA hasta que entra. Un Pokémon con Ilusión cuenta como aquel al que imita y se corrige cuando el simulador lo descubre.
+- **Efecto en la IA** — Ninguno. No cambian sus decisiones, sus observaciones ni los datos de entrenamiento.
+- **Pruebas** — Dos nuevas en `practice-session.test.cjs`, una con seis partidas simuladas de Reg. G comparadas turno a turno con el simulador. Una partida completa de M-C en el navegador, en escritorio y a 375 px.
+- **Límites** — En la reserva se muestra lo último visto. Si una habilidad como Regeneración cura al salir, se sabrá al volver a entrar.
+- **Aprendizaje transferible** — Para mostrar lo que sabe una persona conviene partir de los mensajes que recibe, no del estado completo ocultando campos.
+
 ### 24/12/2026 · Tarea 32c · Nueva red base de M-C, no adoptada por la regla
 
 - **Motivo** — La red en uso aprendió de 200 partidas simuladas con equipos mal repartidos (tarea 35), con una IA por reglas que ignoraba campos y pantallas (41) y sin ver los turnos que quedan de cada efecto (36).
