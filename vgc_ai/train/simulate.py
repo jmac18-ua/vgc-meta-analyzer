@@ -111,8 +111,8 @@ def shards(pool: list[str], games: int, seed: int, eps: float, teacher: str, ite
 
 
 def simulated(pool: list[str], games: int, seed: int, eps: float, teacher: str = "heuristic", iterations: int = 200,
-              cache: Path | None = None, part: tuple[int, int] = (0, 1)) -> dict:
-    """Filas de `games` partidas. Sin `cache`, una sola tanda como hasta ahora."""
+              cache: Path | None = None, part: tuple[int, int] = (0, 1), compact: bool = False) -> dict:
+    """Filas de `games` partidas. Sin `cache`, una sola tanda como hasta ahora. `compact` deja la observación en 16 bits."""
     if cache is None:
         return from_sim(collect(pool, games, seed, eps, teacher, iterations))
     cache.mkdir(parents=True, exist_ok=True)
@@ -130,7 +130,8 @@ def simulated(pool: list[str], games: int, seed: int, eps: float, teacher: str =
             os.replace(tmp, file)
             print(json.dumps({"bloque": i, "partidas": n, "filas": len(rows["obs"]), "segundos": round(time.perf_counter() - t0, 1), "pico_mb": peak_mb()}), flush=True)
         with np.load(file) as z:
-            parts.append({k: z[k].astype(np.float32) if z[k].dtype == np.float16 else z[k] for k in z.files})
+            parts.append({k: v.astype(np.float32) if v.dtype == np.float16 and not (compact and k == "obs") else v
+                          for k in z.files for v in [z[k]]})
     return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
 
 
@@ -147,7 +148,7 @@ def main():
     config.require_sim(config.DEFAULT_FORMAT)
     if (config.ROOT / "data" / ".import").exists():
         raise SystemExit("El importador está en marcha. Espera a que termine.")
-    d = simulated(team_pools(config.DEFAULT_FORMAT)["train"], a.games, a.seed, a.eps, a.teacher, a.iterations, CACHE, (k, n))
+    d = simulated(team_pools(config.DEFAULT_FORMAT)["train"], a.games, a.seed, a.eps, a.teacher, a.iterations, CACHE, (k, n), compact=True)
     print(json.dumps({"filas": len(d["obs"])}))
 
 

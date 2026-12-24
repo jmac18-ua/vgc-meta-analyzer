@@ -49,3 +49,34 @@ def test_readonly_stats(tmp_path):
             store.execute("CREATE TABLE forbidden (x int)")
     finally:
         store.conn.close()
+
+
+def cross(scores, rejected=0, low=.5):
+    games = [{"pair": i, "score": s} for i, s in enumerate(scores)]
+    return {"pairs": len(scores), "games_detail": games, "winrate": float(np.mean(scores)), "rejected": {"a": rejected, "b": 0},
+            "ci95_pair_bootstrap": [low, 1.]}
+
+
+def test_base_trial_rule():
+    from vgc_ai.train.base_trial import choose, decide
+    # Manda la media de la variante, y dentro de ella la validación.
+    assert choose({"x": cross([.2]), "y": cross([.3])}, {"x": {"x1": 1.}, "y": {"y1": 1.5, "y2": 1.4}}) == ("y", "y2")
+    old, new, direct = cross([.1, .2] * 10), cross([.3, .4] * 10), cross([.6] * 20)
+    assert decide(new, old, direct, (1.60, 1.62))["adoptar"]
+    for args, key in (((old, old, direct, (1.6, 1.6)), "mejora_heuristico"), ((new, old, cross([.6] * 20, low=.4), (1.6, 1.6)), "no_retrocede"),
+                      ((new, old, direct, (1.65, 1.62)), "datos_reales"), ((new, old, cross([.6] * 20, 1), (1.6, 1.6)), "legalidad")):
+        result = decide(*args)
+        assert not result["adoptar"] and [k for k, ok in result["comprobaciones"].items() if not ok] == [key]
+
+
+def test_compact_observations_keep_the_mixture():
+    from vgc_ai.sim.obs import OBS_DIMS
+    from vgc_ai.train.model import PolicyValueNet
+    from vgc_ai.train.pilot import compacted
+    largest = max(m.num_embeddings for m in PolicyValueNet(obs_version=max(OBS_DIMS)).modules() if hasattr(m, "num_embeddings"))
+    assert np.array_equal(np.arange(largest, dtype=np.float16), np.arange(largest))      # los identificadores caben exactos
+    source = lambda n: {"obs": np.random.default_rng(n).random((n, 3)).astype(np.float32), "act": np.ones((n, 4), np.int64), "kind": np.ones(n, np.int64)}
+    full, _ = mixture(source(4), source(2), .35)
+    small, _ = mixture(compacted(source(4), True), compacted(source(2), True), .35)
+    assert str(small["obs"].dtype) == "torch.float16" and full["obs"].dtype != small["obs"].dtype
+    assert np.allclose(full["obs"], small["obs"].float(), atol=1e-3) and np.array_equal(full["policy_w"], small["policy_w"])

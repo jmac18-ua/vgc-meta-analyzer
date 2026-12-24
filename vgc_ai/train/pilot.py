@@ -78,6 +78,10 @@ def from_decisions(ds) -> dict:
             "ret": np.array([d.result for d in ds], np.float32)}
 
 
+def compacted(d: dict, on: bool) -> dict:
+    return dict(d, obs=d["obs"].astype(np.float16)) if on else d
+
+
 def cat(parts: list[dict]) -> dict:
     parts = [p for p in parts if p and len(p["obs"])]
     return {k: np.concatenate([p[k] for p in parts]) for k in parts[0]} if parts else {}
@@ -165,7 +169,7 @@ def real_split(file, manifest_path):
 # ---- pérdida con etiquetas parciales ----------------------------------------------
 def partial(net: PolicyValueNet, b: dict):
     """log-verosimilitud de las partes conocidas (-1 = desconocida), aciertos top-1 y valor."""
-    tokens, g, v = net.trunk(b["obs"])
+    tokens, g, v = net.trunk(b["obs"].float())       # con --compact los datos están en 16 bits
     kind, act = b["kind"], b["act"]
     lp = torch.zeros(len(kind))
     n = torch.zeros(len(kind))
@@ -348,6 +352,7 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--data-seed", type=int, help="semilla de las partidas simuladas; por defecto, la de entrenamiento")
     ap.add_argument("--sim-cache", action="store_true", help="guardar y reutilizar las simuladas por bloques en data/sim")
+    ap.add_argument("--compact", action="store_true", help="guardar las observaciones en 16 bits: la mitad de memoria (requiere --sim-cache)")
     ap.add_argument("--teacher", choices=("heuristic", "mcts"), default="heuristic", help="quién etiqueta las simuladas")
     ap.add_argument("--iterations", type=int, default=200, help="iteraciones de MCTS por decisión (profesor)")
     ap.add_argument("--out", default=None)
@@ -362,6 +367,8 @@ def main():
         raise SystemExit("El piloto no escribe en models/.")
     with reservation(config.ROOT):
         torch.manual_seed(a.seed)
+        if a.compact and (not a.sim_cache or a.teach):
+            raise ValueError("--compact requiere --sim-cache y no admite --teach")
         if not 0 <= a.real_weight <= 1 or not 0 < a.teach_weight < 1 or a.threads < 1:
             raise ValueError("Peso o número de hilos no válido")
         torch.set_num_threads(min(a.threads, os.cpu_count() or 1))
@@ -387,11 +394,11 @@ def main():
         parent = initialize_stage(net, a.init, fmt, teams, real_info.get("manifest")) if a.init else None
         data_seed = a.seed if a.data_seed is None else a.data_seed
         cache = CACHE if a.sim_cache else None
-        sim_tr = simulated(pools["train"], a.sim_train, data_seed, a.eps, a.teacher, a.iterations, cache)
+        sim_tr = simulated(pools["train"], a.sim_train, data_seed, a.eps, a.teacher, a.iterations, cache, compact=a.compact)
         # Mantener las mismas etiquetas de validación al cambiar de profesor.
         sim_ev = simulated(pools["validation"], a.sim_eval, data_seed + 50000, a.eps, cache=cache)
         t_data = time.perf_counter() - t0
-        train_d, source_info = mixture(sim_tr, from_decisions(real_tr) if real_tr else {}, a.real_weight)
+        train_d, source_info = mixture(sim_tr, compacted(from_decisions(real_tr), a.compact) if real_tr else {}, a.real_weight)
         if lessons["train"]:
             train_d, source_info = add_taught(train_d, source_info, taught(lessons["train"]), a.teach_weight)
         evals = {"simuladas": tensors(sim_ev)}

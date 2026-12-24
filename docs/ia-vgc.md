@@ -114,7 +114,7 @@ Con el mismo protocolo, la primera red ganó 11/160 contra el heurístico. La me
 
 **Cuidado con el sorteo (23/12).** La misma red ganó el 25,6 % al heurístico con las 20 parejas de equipos del 18/12 y el 10,6 % con otras 20. Al repetir las primeras se obtuvieron de nuevo 41 victorias de 160, así que la red y el código no cambiaron. Las cifras de la tabla solo permiten comparar redes con las mismas parejas y no miden su fuerza general. Los próximos ensayos usan 60.
 
-**Referencia vigente (24/12).** Con la IA por reglas que tiene en cuenta campos y pantallas, la red `mc2-r35-20261218` gana el 14,6 % (IC 95 % 10,0–19,4) en 60 parejas. Contra MCTS se mantiene el 14,6 %. Véase la tarea 41 en el registro.
+**Referencia vigente (24/12).** Con la IA por reglas que tiene en cuenta campos y pantallas, la red `mc2-r35-20261218` gana el 14,6 % (IC 95 % 10,0–19,4) en 60 parejas. Contra MCTS se mantiene el 14,6 %. Véase la tarea 41 en el registro. El ensayo 32c no la ha sustituido, aunque su candidata le gana el 59,4 % de las partidas.
 
 **Referencia anterior (23/12).** Las cifras de esta sección usan equipos que empezaban con la habilidad de su mega. Con los equipos corregidos y 60 parejas, la red gana el 15,2 % al heurístico y el 14,6 % a MCTS. Véase la tarea 35 en el registro.
 
@@ -178,6 +178,41 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 - **Aprendizaje transferible** — Describir en qué otros problemas se aplicaría y bajo qué condiciones.
 
 ## Registro de cambios
+
+### 24/12/2026 · Tarea 32c · Nueva red base de M-C, no adoptada por la regla
+
+- **Motivo** — La red en uso aprendió de 200 partidas simuladas con equipos mal repartidos (tarea 35), con una IA por reglas que ignoraba campos y pantallas (41) y sin ver los turnos que quedan de cada efecto (36).
+- **Preguntas** — Si más partidas simuladas mejoran la red, y si la observación ampliada aporta algo con las mismas partidas.
+- **Diseño** — [base_trial.py](../vgc_ai/train/base_trial.py) entrena 18 redes desde cero: observaciones v1 y v2, con 200, 1.000 y 3.500 partidas y tres semillas. Comparten las decisiones reales, su reparto, el peso real de 0,35 y 125 partidas simuladas de validación. Hasta 20 épocas, con parada tras tres sin mejorar.
+- **Selección** — Cada red juega 240 partidas contra la IA por reglas nueva, en 60 parejas del sorteo 20261226. Se elige la variante con mejor media de sus tres semillas y, dentro de ella, la red con mejor validación.
+- **Confirmación** — La red elegida y la anterior juegan 480 partidas en otras 60 parejas, sorteo 20261227. Se adopta solo si se cumple todo: la mejora frente a la anterior contra la IA por reglas tiene límite inferior mayor que 0, le gana al menos el 50 % con límite inferior del 45 %, la NLL real no empeora más de 0,02 y no hay jugadas rechazadas. MCTS se mide, pero no decide.
+- **Memoria** — `--compact` guarda las observaciones en 16 bits. Los identificadores caben exactos.
+- **Límites conocidos antes de empezar** — Los sorteos son nuevos, pero los equipos reservados son los mismos de evaluaciones anteriores. Cambian a la vez los equipos, la profesora y la parada temprana, así que la comparación con la red anterior no separa esas causas.
+- **La regla se escribió antes de entrenar las redes del ensayo y no se ha cambiado.**
+
+**Selección.** 720 partidas por variante contra la IA por reglas nueva. La red anterior gana el 11,7 % en estas parejas.
+
+| Partidas simuladas | Observación v1 | Observación v2 | v2 menos v1, IC 95 % |
+|---:|---:|---:|---:|
+| 200 | 13,3 % | 12,2 % | −4,9 a 2,2 puntos |
+| 1.000 | 21,4 % | 20,7 % | −5,0 a 3,8 puntos |
+| 3.500 | 25,0 % | 26,8 % | −2,6 a 6,3 puntos |
+
+**Confirmación.** 480 partidas por cruce en otras 60 parejas, con la red `pilot-mc4-20261224-o2-s3500-1`.
+
+| Rival | Red nueva | Red anterior | Diferencia, IC 95 % |
+|---|---:|---:|---:|
+| IA por reglas | 28,3 % | 23,1 % | +5,2 puntos (−2,3 a 12,9) |
+| MCTS, no decide | 22,1 % | 13,8 % | +8,3 puntos (2,7 a 14,4) |
+| Red anterior | 59,4 % | | intervalo 53,3–65,6 % |
+
+- **Decisión** — No adoptada. Cumple tres condiciones: gana a la red anterior, la NLL real baja de 1,622 a 1,519 y no hay jugadas rechazadas. Falla la cuarta, porque la mejora contra la IA por reglas no se distingue del azar en la confirmación.
+- **Más partidas ayudan** — Juntando observaciones y semillas, pasar de 200 a 1.000 partidas suma 8,3 puntos (5,2–11,6) y pasar de 1.000 a 3.500 suma 4,9 (2,1–7,5). Los dos intervalos excluyen el 0. Es un resultado exploratorio de las parejas de selección.
+- **Observación ampliada** — No se ha demostrado que ayude ni que perjudique con ningún tamaño.
+- **Qué frena el entrenamiento** — Con 3.500 partidas, la NLL real empeora a partir de las épocas 2 a 4 mientras la simulada sigue bajando casi siempre. La red parece memorizar las pocas decisiones reales, que se repiten en cada época con un peso fijo de 0,35. Es una hipótesis sin probar.
+- **Coste** — 55 minutos de entrenamiento y evaluación, sin contar la generación de partidas, con un pico de 730 MB al entrenar con 3.500 partidas.
+- **Pruebas** — Dos nuevas en `tests/test_pilot_mixture.py`, sobre la regla y la memoria reducida. Ensayo previo del circuito completo en pequeño.
+- **Aprendizaje transferible** — La misma red anterior ganó el 11,7 % en unas parejas y el 23,1 % en otras. Con 60 parejas solo se confirman mejoras grandes, de unos 8 puntos. Conviene calcular cuántas parejas hacen falta antes de fijar la regla. Repetir la confirmación hasta que salga bien invalidaría el ensayo.
 
 ### 24/12/2026 · Tarea 41 · La IA por reglas calcula el daño con campos y pantallas
 
