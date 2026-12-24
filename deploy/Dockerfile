@@ -10,7 +10,9 @@ FROM python:3.10-slim AS py-deps
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN python -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
-RUN pip install --index-url https://download.pytorch.org/whl/cpu torch \
+# El pip de la imagen base rechaza typing_extensions del índice de PyTorch.
+RUN pip install --upgrade pip \
+ && pip install --index-url https://download.pytorch.org/whl/cpu torch \
  && pip install numpy msgpack requests redis boto3 "psycopg[binary]" fastapi "uvicorn[standard]" websockets \
         prometheus-client onnx onnxruntime onnxscript
 
@@ -19,7 +21,7 @@ ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1 VGC_SIM_DIR=/a
 COPY --from=py-deps /opt/venv /opt/venv
 COPY --from=sim-deps /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
-COPY sim/bridge.js sim/validate.js sim/package.json sim/
+COPY sim/bridge.js sim/showdown.cjs sim/validate.js sim/package.json sim/
 COPY --from=sim-deps /sim/node_modules sim/node_modules
 COPY pyproject.toml ./
 COPY vgc_ai vgc_ai
