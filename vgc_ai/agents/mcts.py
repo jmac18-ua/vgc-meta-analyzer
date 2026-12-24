@@ -449,7 +449,7 @@ class MCTSAgent(HeuristicAgent):
     name = "mcts"
 
     def __init__(self, seed: int = 0, budget_ms: float = 100.0, determinizations: int = 4, store=None, iterations: int | None = None):
-        super().__init__(seed)
+        super().__init__(seed, fields=False)    # su modelo de turnos aún no simula campos ni pantallas
         self.budget, self.ndet, self.iterations = budget_ms / 1000, determinizations, iterations
         self.prng = random.Random(seed)
         self.sampler = None

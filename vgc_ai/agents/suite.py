@@ -70,6 +70,8 @@ class AgentSpec:
             self.make = lambda seed: RandomAgent(seed)
         elif name == "heuristic":
             self.make = lambda seed: HeuristicAgent(seed=seed)
+        elif name == "heuristic-v1":                              # sin campos ni pantallas (referencia hasta la 41)
+            self.make = lambda seed: HeuristicAgent(seed=seed, fields=False)
         elif name == "mcts":
             from ..data.store import Store
             from .mcts import MCTSAgent

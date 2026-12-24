@@ -7,8 +7,8 @@ from vgc_ai.data.store import Store
 from vgc_ai.sim.actions import (N_ACT, PASS, SW0, TERA_LO, build_masks, conditional_b, decode_slot, random_action,
                                 to_choice)
 from vgc_ai.sim.battle import Battle
-from vgc_ai.sim.damage import damage_fraction, est_stats, effectiveness
-from vgc_ai.sim.obs import OBS_DIM, OBS_DIMS, _mon_dict, encode
+from vgc_ai.sim.damage import Field, damage_fraction, est_stats, effectiveness
+from vgc_ai.sim.obs import OBS_DIM, OBS_DIMS, _mon_dict, damage_table, encode
 from vgc_ai.sim.rewards import RewardTracker
 from vgc_ai.sim.tracker import EFFECTS, SIDE_CONDS, Tracker
 
@@ -212,6 +212,52 @@ def test_heuristic_committed_damage_is_an_hp_fraction(bridge):
         damage_fraction("liquidation", me | {"tera": "Water"}, _mon_dict(tr.mons["p2"]["Rotom"], False), tr.weather, 1)))
     assert agent._committed(tr, TERA_LO + mv(1, 1)) == (0, pytest.approx(water))
     assert agent._committed(tr, mv(2)) is None and agent._committed(tr, SW0) is None
+    bt.close()
+
+
+def test_damage_with_terrain_and_screens():
+    """Multiplicadores de campos y pantallas en dobles (tarea 41), contrastados con Showdown."""
+    def mon(sp, types, **kw):
+        s = est_stats(sp)
+        return {"species": sp, "stats": s, "boosts": {k: 0 for k in ("atk", "def", "spa", "spd")}, "types": types,
+                "orig_types": types, "tera": None, "status": "", "ability": "", "item": "", "hp_max": s["hp"], **kw}
+    ground, air = mon("snorlax", ["Normal"]), mon("staraptor", ["Normal", "Flying"])
+
+    def ratio(move, terrain="", *screens, atk=ground, dfn=ground, targets=1):
+        return damage_fraction(move, atk, dfn, "", targets, Field(terrain, frozenset(screens))) / damage_fraction(move, atk, dfn)
+    boost, wall = pytest.approx(1.3, abs=1e-3), pytest.approx(2 / 3, abs=1e-3)
+    for move, terrain in (("thunderbolt", "electricterrain"), ("energyball", "grassyterrain"), ("psychic", "psychicterrain")):
+        assert ratio(move, terrain) == boost and ratio(move, "mistyterrain") == 1
+        assert ratio(move, terrain, atk=air) == 1                     # quien ataca no toca el suelo
+    assert ratio("dragonclaw", "mistyterrain") == 0.5 and ratio("dragonclaw", "mistyterrain", dfn=air) == 1
+    assert ratio("earthquake", "grassyterrain") == 0.5
+    assert ratio("extremespeed", "psychicterrain") == 0 and ratio("extremespeed", "psychicterrain", dfn=air) == 1
+    assert ratio("expandingforce", "psychicterrain") == pytest.approx(1.95, abs=1e-3)
+    assert ratio("expandingforce", "psychicterrain", targets=2) == pytest.approx(1.95 * 0.75, abs=1e-3)
+    assert ratio("risingvoltage", "electricterrain") == pytest.approx(2.6, abs=1e-3)
+    assert ratio("bodyslam", "", "reflect") == wall and ratio("bodyslam", "", "lightscreen", "tailwind") == 1
+    assert ratio("thunderbolt", "", "lightscreen") == wall
+    assert ratio("thunderbolt", "", "lightscreen", "auroraveil") == wall                 # no se acumulan
+    assert ratio("bodyslam", "", "reflect", atk=ground | {"ability": "infiltrator"}) == 1
+    assert ratio("brickbreak", "", "reflect") == 1 and ratio("wickedblow", "", "reflect") == 1
+
+
+def test_heuristic_uses_terrain_and_networks_keep_the_old_damage(bridge):
+    psy = [("Indeedee", "", "innerfocus", "expandingforce,fakeout,protect"), ("Rotom", "", "levitate", "protect"), *BENCH]
+    bt = start(bridge, psy, FILLER)
+    tr = bt.tr["p1"]
+    masks, table = build_masks(tr), damage_table(tr)
+    new, old = HeuristicAgent(), HeuristicAgent(fields=False)
+    before, after = old.score_slots(tr, masks)[0], new.score_slots(tr, masks)[0]
+    ghost = [mv(1, 2), TERA_LO + mv(1, 2)]                            # Sorpresa a Rotom, inmune: antes sumaba 0,7
+    assert after[mv(1, 2)] < 0 < before[mv(1, 2)]
+    assert np.allclose(np.delete(after, ghost), np.delete(before, ghost), atol=1e-6)                  # lo demás no cambia sin campo
+    tr.terrain = "psychicterrain"
+    before, after = old.score_slots(tr, masks)[0], new.score_slots(tr, masks)[0]
+    assert after[mv(0, 1)] > before[mv(0, 1)]                         # Vasta Fuerza, más fuerte y a los dos
+    assert after[mv(1, 1)] < 0 < before[mv(1, 1)]                     # Sorpresa, bloqueada por el Campo Psíquico
+    assert np.array_equal(damage_table(tr), table)                    # entrada de las redes, como se entrenaron
+    assert not MCTSAgent(store=Store("sqlite:///:memory:")).fields
     bt.close()
 
 

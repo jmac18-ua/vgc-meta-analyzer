@@ -5,6 +5,7 @@ cada rival activo) como para la heurística y la búsqueda de la Fase 3. Fórmul
 promedio de la tirada aleatoria; omite críticos y efectos de habilidades/objetos poco frecuentes.
 """
 from __future__ import annotations
+from typing import NamedTuple
 
 from ..data import dex
 
@@ -17,6 +18,67 @@ IMMUNE_ABILITY = {
 }
 WEATHER_BOOST = {"sunnyday": ("Fire", "Water"), "desolateland": ("Fire", "Water"),
                  "raindance": ("Water", "Fire"), "primordialsea": ("Water", "Fire")}
+
+
+TERRAIN_BOOST = {"electricterrain": "Electric", "grassyterrain": "Grass", "psychicterrain": "Psychic"}
+TERRAIN_TYPE = {**TERRAIN_BOOST, "mistyterrain": "Fairy"}
+SCREEN_BREAKERS = {"brickbreak", "psychicfangs", "ragingbull"}      # quitan las pantallas antes de golpear
+ALWAYS_CRIT = {"surgingstrikes", "wickedblow", "flowertrick", "frostbreath", "stormthrow", "zippyzap"}   # un crítico ignora las pantallas
+TERRAIN_MULT, SCREEN_MULT = 5325 / 4096, 2732 / 4096                # pantallas en dobles
+
+
+class Field(NamedTuple):
+    """Condiciones que ve el defensor: campo activo y pantallas de su lado."""
+    terrain: str = ""
+    screens: frozenset = frozenset()
+
+
+def grounded(mon: dict) -> bool:
+    """Si le afectan los campos. Sin Gravedad, Levitón ni Antiaéreo, que la partida observada no conserva."""
+    if mon.get("item") == "ironball":
+        return True
+    return "Flying" not in mon["types"] and mon.get("ability") != "levitate" and mon.get("item") != "airballoon"
+
+
+def hits_both(move_id: str, atk: dict, field: "Field | None") -> bool:
+    """Vasta Fuerza alcanza a los dos rivales en Campo Psíquico."""
+    return move_id == "expandingforce" and field is not None and field.terrain == "psychicterrain" and grounded(atk)
+
+
+def field_mult(move_id: str, mv: dict, mtype: str, atk: dict, dfn: dict, field: Field) -> float:
+    """Multiplicador del campo y las pantallas (moves.ts de Showdown). 0 si el Campo Psíquico bloquea la prioridad."""
+    m, terrain = 1.0, field.terrain
+    if terrain:
+        up, down = grounded(atk), grounded(dfn)
+        if TERRAIN_BOOST.get(terrain) == mtype and up:
+            m *= TERRAIN_MULT
+        if terrain == "psychicterrain":
+            if mv["prio"] > 0 and down:
+                return 0.0
+            if hits_both(move_id, atk, field):
+                m *= 1.5
+        elif terrain == "electricterrain":
+            if move_id == "risingvoltage" and down:
+                m *= 2.0
+            elif move_id == "psyblade":
+                m *= 1.5
+            if atk.get("ability") == "hadronengine" and mv["cat"] == "Special":
+                m *= 5461 / 4096
+        elif terrain == "grassyterrain":
+            if move_id in ("earthquake", "bulldoze", "magnitude") and down:
+                m *= 0.5
+        elif terrain == "mistyterrain":
+            if mtype == "Dragon" and down:
+                m *= 0.5
+            if move_id == "mistyexplosion" and up:
+                m *= 1.5
+        if move_id == "terrainpulse" and up:
+            m *= 2.0
+    wall = "lightscreen" if mv["cat"] == "Special" else "reflect"
+    if (wall in field.screens or "auroraveil" in field.screens) and atk.get("ability") != "infiltrator" \
+            and move_id not in SCREEN_BREAKERS and move_id not in ALWAYS_CRIT:
+        m *= SCREEN_MULT
+    return m
 
 
 def boost_mult(stage: int) -> float:
@@ -43,18 +105,26 @@ def effectiveness(move_type: str, def_types: list[str]) -> float:
     return m
 
 
-def damage_fraction(move_id: str, atk: dict, dfn: dict, weather: str = "", spread_targets: int = 1) -> float:
+def damage_fraction(move_id: str, atk: dict, dfn: dict, weather: str = "", spread_targets: int = 1,
+                    field: Field | None = None) -> float:
     """Daño medio esperado como fracción del PS máximo del defensor (puede superar 1.0).
 
     atk/dfn: dict con species, stats{..}, boosts{}, types[], tera(str|None), status, ability, item, hp_max.
+    Sin `field` se ignoran campos y pantallas. Así lo reciben las redes entrenadas (obs.damage_table), y debe
+    seguir igual mientras se usen.
     """
     mv = dex.move(move_id)
     if not mv or mv["cat"] == "Status":
         return 0.0
     mtype = mv["type"]
+    if move_id == "terrainpulse" and field and field.terrain and grounded(atk):
+        mtype = TERRAIN_TYPE[field.terrain]
     dtypes = dfn["types"]
     eff = effectiveness(mtype, dtypes)
     if eff == 0 or IMMUNE_ABILITY.get(dfn.get("ability") or "") == mtype:
+        return 0.0
+    extra = field_mult(move_id, mv, mtype, atk, dfn, field) if field else 1.0
+    if not extra:
         return 0.0
     bp = mv["bp"] or 80
     special = mv["cat"] == "Special"
@@ -65,7 +135,7 @@ def damage_fraction(move_id: str, atk: dict, dfn: dict, weather: str = "", sprea
     d = dfn["stats"][d_key] * boost_mult(max(dfn["boosts"].get(d_key, 0), 0) if False else dfn["boosts"].get(d_key, 0))
     base = int(int(int(2 * LEVEL / 5 + 2) * bp * a / max(d, 1)) / 50) + 2
     dmg = float(base)
-    if mv["spread"] and spread_targets > 1:
+    if (mv["spread"] or hits_both(move_id, atk, field)) and spread_targets > 1:
         dmg *= 0.75
     if weather in WEATHER_BOOST:
         up, down = WEATHER_BOOST[weather]
@@ -88,4 +158,5 @@ def damage_fraction(move_id: str, atk: dict, dfn: dict, weather: str = "", sprea
         dmg *= 1.2
     if dfn.get("item") == "assaultvest" and special:
         dmg /= 1.5
+    dmg *= extra
     return dmg * 0.925 / max(dfn["hp_max"], 1)

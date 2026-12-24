@@ -81,7 +81,7 @@ De las diez salas de prueba, solo cuatro series aportaron etiquetas. El 100 % de
 
 ### Qué aprende cada método
 
-- El [heurístico](../vgc_ai/agents/heuristic.py) usa reglas y cálculos explícitos. Ofrece una referencia barata y genera ejemplos reproducibles.
+- El [heurístico](../vgc_ai/agents/heuristic.py) usa reglas y cálculos explícitos. Ofrece una referencia barata y genera ejemplos reproducibles. Desde el 24/12 su cálculo de daño incluye campos y pantallas. El rival «IA por reglas» de la pantalla Jugar es otro programa más sencillo, escrito en [practice.cjs](../sim/practice.cjs), y no se usa para entrenar ni evaluar.
 - La [búsqueda MCTS](../vgc_ai/agents/mcts.py) explora continuaciones con un modelo simplificado del combate y distintas hipótesis sobre el rival. Su coste y sus aproximaciones deben medirse. Puede actuar como rival o generar decisiones para enseñar a una red.
 - La **imitación** entrena la política para asignar probabilidad a las acciones conocidas. El [piloto](../vgc_ai/train/pilot.py) combina esa pérdida con el error cuadrático del valor estimado frente al resultado. Una decisión puede aportar información de valor aunque falte la primera acción necesaria para supervisar la segunda.
 - Las **correcciones del jugador** son imitación con otra fuente. Tras una práctica, el jugador indica qué debió hacer la red en una decisión concreta. [teach.py](../vgc_ai/data/teach.py) reconstruye lo que la red había visto hasta ese instante y usa la jugada corregida como etiqueta. Las jugadas propias del jugador pueden añadirse como ejemplos con menos peso.
@@ -114,7 +114,9 @@ Con el mismo protocolo, la primera red ganó 11/160 contra el heurístico. La me
 
 **Cuidado con el sorteo (23/12).** La misma red ganó el 25,6 % al heurístico con las 20 parejas de equipos del 18/12 y el 10,6 % con otras 20. Al repetir las primeras se obtuvieron de nuevo 41 victorias de 160, así que la red y el código no cambiaron. Las cifras de la tabla solo permiten comparar redes con las mismas parejas y no miden su fuerza general. Los próximos ensayos usan 60.
 
-**Referencia vigente (23/12).** Las cifras de esta sección usan equipos que empezaban con la habilidad de su mega. Con los equipos corregidos y 60 parejas, la red gana el 15,2 % al heurístico y el 14,6 % a MCTS. Véase la tarea 35 en el registro.
+**Referencia vigente (24/12).** Con la IA por reglas que tiene en cuenta campos y pantallas, la red `mc2-r35-20261218` gana el 14,6 % (IC 95 % 10,0–19,4) en 60 parejas. Contra MCTS se mantiene el 14,6 %. Véase la tarea 41 en el registro.
+
+**Referencia anterior (23/12).** Las cifras de esta sección usan equipos que empezaban con la habilidad de su mega. Con los equipos corregidos y 60 parejas, la red gana el 15,2 % al heurístico y el 14,6 % a MCTS. Véase la tarea 35 en el registro.
 
 ### Enseñar con partidas propias
 
@@ -176,6 +178,27 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 - **Aprendizaje transferible** — Describir en qué otros problemas se aplicaría y bajo qué condiciones.
 
 ## Registro de cambios
+
+### 24/12/2026 · Tarea 41 · La IA por reglas calcula el daño con campos y pantallas
+
+- **Motivo** — En M-C hay un campo activo en el 42 % de los turnos reales, y la IA que genera los ejemplos para la red lo ignoraba. Tampoco contaba Reflejo, Pantalla de Luz ni Velo Aurora.
+- **Cambio** — [damage.py](../vgc_ai/sim/damage.py) admite el campo y las pantallas del defensor. Aplica la mejora de Eléctrico, Planta y Psíquico, la reducción de Dragón y Terremoto, el bloqueo de la prioridad en Campo Psíquico, los movimientos que dependen del campo, Motor Hadrónico y las pantallas en dobles, con sus excepciones. En [heuristic.py](../vgc_ai/agents/heuristic.py) Vasta Fuerza cuenta a los dos rivales cuando los alcanza.
+- **Otro error corregido** — La IA daba 0,7 puntos a usar Sorpresa contra un Pokémon inmune, como un Fantasma. Ahora un ataque que no hace nada queda por debajo de cualquier alternativa razonable.
+- **Redes actuales** — Una de sus entradas sale de esta calculadora. Siguen recibiendo el cálculo anterior, porque sin campo explícito el resultado no cambia. `mc2-r35-20261218` repitió idénticas las 480 partidas de su referencia contra la IA anterior, que se conserva como `heuristic-v1` en `suite.py`.
+- **Contraste con el simulador** — Se comparó el efecto de cada campo y pantalla en 28.872 casos de M-C y Reg. G. En M-C hubo 4 diferencias, de redondeo. En Reg. G hubo 100, todas de Garrote Liana, cuyo tipo depende de la forma de Ogerpon y ya se leía mal antes. El contraste descubrió que los ataques siempre críticos atraviesan las pantallas.
+- **Regla fijada antes de evaluar** — Adoptar si en 60 parejas de M-C gana al menos el 50 % a la anterior, con el intervalo por encima del 45 %, y en Reg. G no pierde de forma clara.
+
+| Cruce, 480 partidas | Victorias | IC 95 % por parejas |
+|---|---:|---:|
+| IA nueva contra la anterior, M-C | 52,9 % | 49,6–55,8 % |
+| IA nueva contra la anterior, Reg. G | 49,8 % | 46,0–53,3 % |
+| Red de M-C contra la IA anterior | 15,2 % | 10,8–20,0 % |
+| Red de M-C contra la IA nueva | 14,6 % | 10,0–19,4 % |
+
+- **Decisión** — Adoptada como profesora y como referencia. La mejora en M-C es pequeña y su intervalo incluye el 50 %, así que no está demostrada. Se adopta porque el cálculo es correcto y no empeora el juego.
+- **Límites** — MCTS conserva el cálculo anterior, porque su modelo de turnos no simula cuándo aparecen y terminan los campos. La red repitió idénticas sus 480 partidas contra él. La IA no valora poner campos o pantallas ni sabe que el campo impide dormir o alterar estados. Fuera del daño, tampoco cuenta la prioridad de Fitoimpulso en Campo de Hierba. No se ha entrenado ninguna red con las partidas nuevas.
+- **Pruebas** — Dos nuevas en `tests/test_sim.py`. Pasan las 78 de Python que se pueden ejecutar en Windows, y las del servidor, la API y el entrenamiento distribuido en Linux.
+- **Aprendizaje transferible** — Corregir un cálculo no garantiza que se juegue mejor. Conviene medir por separado si es correcto y si ayuda. Si un modelo aprendió con un dato imperfecto, hay que seguir dándole ese mismo dato hasta entrenarlo de nuevo.
 
 ### 24/12/2026 · Ver los dos equipos y los daños al corregir
 
