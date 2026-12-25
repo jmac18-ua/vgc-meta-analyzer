@@ -20,8 +20,12 @@ const clash=(a:Act,b?:Act)=>!!b && (a.kind==='switch' && b.kind==='switch' && a.
 /** `yours` distingue los dos equipos al corregir: el objetivo rival de la IA es un Pokémon del jugador. */
 export const describe=(a?:Act,yours=false)=>!a?'Sin elegir':a.kind==='pass'?'No actúa':a.kind==='switch'?'Cambia a '+a.name:a.name+(a.to?' a '+(!yours?'':a.target!>0?'tu ':'su propio ')+a.to:'')+(a.mod==='mega'?' · Megaevolución':a.mod==='tera'?' · Tera':'')
 
-export default function Actions({acts,value,other,done,yours,hp={},disabled,onPick}:{acts:Act[],value:number,other?:Act,done?:number,yours?:boolean,
-  hp?:Record<string,number>,disabled?:boolean,onPick:(index:number)=>void}){
+export const DamageNote=()=><details className="vgc-hint"><summary>Cómo se estima el daño</summary>Es el porcentaje de sus PS totales. El mínimo supone que el rival invirtió todo en defenderse y el máximo, que no invirtió nada. No cuenta críticos, ni objetos y habilidades que aún no has visto, ni lo que ocurra antes de tu ataque.</details>
+/** Tecla que pulsa el botón. El combate busca `data-key`, así que solo actúa lo que se ve en pantalla. */
+const Key=({k}:{k?:string})=>k?<kbd aria-hidden="true">{k}</kbd>:null
+
+export default function Actions({acts,value,other,done,yours,hp={},keys,disabled,onPick}:{acts:Act[],value:number,other?:Act,done?:number,yours?:boolean,
+  hp?:Record<string,string>,keys?:boolean,disabled?:boolean,onPick:(index:number)=>void}){
   const [aim,setAim]=useState<number>()
   const cur=acts[value]
   const attacks=acts.filter(a=>a.kind==='move')
@@ -40,21 +44,24 @@ export default function Actions({acts,value,other,done,yours,hp={},disabled,onPi
   const mods=(['mega','tera'] as const).filter(m=>attacks.some(a=>a.mod===m))
   const switches=acts.filter(a=>a.kind==='switch')
   const tag=<small className="vgc-did">Lo que hizo</small>
-  return <div className="vgc-acts">
+  const next=targets.length>1?targets[(targets.findIndex(([t])=>t===goal)+1)%targets.length][0]:undefined
+  return <div className={'vgc-acts'+(keys?' keyed':'')}>
+    {(targets.length>0 || mods.length>0) && <div className="vgc-aim">
     {targets.length>0 && <div className="vgc-targets" role="group" aria-label="Objetivo"><span>Objetivo</span>{targets.map(([t,name])=>
-      <button key={t} disabled={disabled} className={t<0?'ally':''} aria-pressed={goal===t} onClick={()=>{setAim(t);if(cur?.target) pick(find(cur.name,t,cur.mod))}}>{yours && t>0?'Tu ':''}{name}{t<0?' (aliado)':''}{was?.target===t?tag:null}</button>)}</div>}
-    {names.length>0 && <div className="vgc-moves" role="group" aria-label="Movimientos">{names.map(name=>{
-      const a=find(name,goal,cur?.mod)
-      const note=a.status?'Estado':a.target?(a.target!==goal?'Solo a '+(yours && a.target>0?'tu ':'')+a.to:(blocked(a)?'Sin efecto':effect(a.eff))):'No eliges objetivo'
-      return <button key={name} disabled={disabled} aria-pressed={cur?.kind==='move' && cur.name===name} style={{background:TYPES[a.type||'']?.[1]||'#4c6167'}} onClick={()=>pick(a)}>
-        <strong>{name}</strong><span>{typeName(a.type)} · {note}</span>{damage(a) && <span className="vgc-dmg">{damage(a)}</span>}{was?.kind==='move' && was.name===name?tag:null}</button>})}</div>}
-    {attacks.some(a=>a.dmg) && <details className="vgc-hint"><summary>Cómo se estima el daño</summary>Es el porcentaje de sus PS totales. El mínimo supone que el rival invirtió todo en defenderse y el máximo, que no invirtió nada. No cuenta críticos, ni objetos y habilidades que aún no has visto, ni lo que ocurra antes de tu ataque.</details>}
+      <button key={t} data-key={keys && t===next?'T':undefined} disabled={disabled} className={t<0?'ally':''} aria-pressed={goal===t} onClick={()=>{setAim(t);if(cur?.target) pick(find(cur.name,t,cur.mod))}}>{yours && t>0?'Tu ':''}{name}{t<0?' (aliado)':''}{was?.target===t?tag:null}{keys && t===next && <Key k="T"/>}</button>)}</div>}
     {mods.map(m=>{
       const on=cur?.mod===m, next=cur?.kind==='move'?attacks.find(a=>a.name===cur.name && a.target===cur.target && a.mod===(on?'':m)):undefined
       const tera=attacks.find(a=>a.mod==='tera')?.tera
-      return <button key={m} className="vgc-mod" aria-pressed={on} disabled={disabled || !next || (!on && clash(next,other))} onClick={()=>pick(next)}>{m==='mega'?'Megaevolucionar':'Teracristalizar'+(tera?' · '+typeName(tera):'')}{was?.mod===m?tag:null}</button>})}
-    {switches.length>0 && <div className="vgc-switches" role="group" aria-label="Cambiar Pokémon"><span>Cambiar a</span>{switches.map(a=>
-      <button key={a.name} disabled={disabled || clash(a,other)} aria-pressed={cur===a} onClick={()=>pick(a)}><PokemonSprite name={a.name}/>{a.name}{hp[a.name]===undefined?'':' · '+hp[a.name]+' %'}{was===a?tag:null}</button>)}</div>}
+      return <button key={m} data-key={keys?'M':undefined} className="vgc-mod" aria-pressed={on} disabled={disabled || !next || (!on && clash(next,other))} onClick={()=>pick(next)}>{m==='mega'?'Megaevolucionar':'Teracristalizar'+(tera?' · '+typeName(tera):'')}{was?.mod===m?tag:null}{keys && <Key k="M"/>}</button>})}
+    </div>}
+    {names.length>0 && <div className="vgc-moves" role="group" aria-label="Movimientos">{names.map((name,i)=>{
+      const a=find(name,goal,cur?.mod)
+      const note=a.status?'Estado':a.target?(a.target!==goal?'Solo a '+(yours && a.target>0?'tu ':'')+a.to:(blocked(a)?'Sin efecto':effect(a.eff))):'No eliges objetivo'
+      return <button key={name} data-key={keys?i+1:undefined} disabled={disabled} aria-pressed={cur?.kind==='move' && cur.name===name} style={{background:TYPES[a.type||'']?.[1]||'#4c6167'}} onClick={()=>pick(a)}>
+        {keys && <Key k={String(i+1)}/>}<strong>{name}</strong><span>{typeName(a.type)} · {note}</span>{damage(a) && <span className="vgc-dmg">{damage(a)}</span>}{was?.kind==='move' && was.name===name?tag:null}</button>})}</div>}
+    {!keys && attacks.some(a=>a.dmg) && <DamageNote/>}
+    {switches.length>0 && <div className="vgc-switches" role="group" aria-label="Cambiar Pokémon"><span>Cambiar a</span>{switches.map((a,i)=>
+      <button key={a.name} data-key={keys?i+5:undefined} disabled={disabled || clash(a,other)} aria-pressed={cur===a} onClick={()=>pick(a)}><PokemonSprite name={a.name}/>{a.name}{hp[a.name]===undefined?'':' · '+hp[a.name]}{was===a?tag:null}{keys && <Key k={String(i+5)}/>}</button>)}</div>}
     {acts.length===1 && acts[0].kind==='pass' && <p className="vgc-hint">No tiene que hacer nada ahora.</p>}
   </div>
 }

@@ -155,7 +155,7 @@ El modelo entrenado y las cifras de `resultados.md` (60,3 %, etc.) se obtuvieron
 - **Metodología:** `bench.py:44-47` alterna lados, pero A conserva siempre su equipo; convendría intercambiar equipos. El winrate por arquetipo mezcla self-play, FSP y heurístico.
 - **Arquetipos:** solo miran movimientos, no habilidades. 57 de los 110 equipos "balanced" tienen una habilidad de clima (R).
 - **Recompensa:** un cambio voluntario con daño no reinicia el contador de pasividad (`rewards.py:30-35`).
-- **Robustez:** `Bridge.recv` no tiene *timeout*; `MemoryCache` no es segura entre hilos; `bt.turns` se calcula antes de avanzar (`battle.py:94`).
+- **Robustez:** `Bridge.recv` no tenía *timeout* (corregido el 24/12/2026: a los 60 s sin respuesta cierra el simulador); `MemoryCache` no es segura entre hilos; `bt.turns` se calcula antes de avanzar (`battle.py:94`).
 - **Diseño:** `heuristic.py:34` inserta movimientos ficticios en el dex global; `NeuralAgent` resiembra el RNG global de PyTorch; la lógica de cabezas está duplicada entre `model.py` y `export_onnx.py`.
 - **Seguridad:** `docker-compose.yml` monta `docker.sock`; CORS abierto y sin autenticación; el bot acepta cualquier desafío; credenciales de ejemplo en Compose y K8s.
 - **CI:** solo prueba Python. Añadir `tsc`, *lint* y *build* del frontend.

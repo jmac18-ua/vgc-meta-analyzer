@@ -92,7 +92,7 @@ test('editor de M-C y M-D: reglas propias de cada uno (prohibiciones de M-C)', {
   const {parse} = require('../../sim/teams.cjs');
   const md = parse({format: MD, text: TEAM});
   assert.deepEqual(md.issues, []);
-  assert.equal(md.practice, false, 'M-D aún sin colección: se edita pero no se practica');
+  assert.equal(md.practice, rules.formats[MD].practice);
   assert.ok(md.team.every(set => set.teraType === ''));
   const mc = parse({format: MC, text: TEAM});
   assert.deepEqual(mc.issues, [], 'el equipo de prueba es legal en M-C');
@@ -145,6 +145,24 @@ test('colección de M-C: 200 equipos válidos con su simulador, sin teratipo, �
   // Ningún equipo de M-C vale en Reg. G (otro simulador, otras reglas).
   const regg = showdown.forFormat(REGG);
   assert.ok(regg.TeamValidator.get(REGG).validateTeam(regg.Teams.unpack(data.teams[0][1])));
+});
+
+const mdPool = path.join(root, rules.formats[MD].pool);
+test('M-D provisional: equipos legales, con lo que M-C prohíbe, y red prestada con la misma Pokédex', {skip: skipNext || (fs.existsSync(mdPool) ? false : 'falta la colección local de M-D')}, () => {
+  const {Teams, TeamValidator} = showdown.forFormat(MD);
+  const data = JSON.parse(fs.readFileSync(mdPool, 'utf8'));
+  assert.deepEqual([data.format, data.source, data.teams.length], [MD, 'provisional', 200]);
+  assert.equal(new Set(data.teams.map(t => t[1].split(']').sort().join(']'))).size, 200, 'sin repetidos');
+  const [md, mc] = [MD, MC].map(id => TeamValidator.get(id));
+  let only = 0;
+  for (const [, packed] of data.teams) {
+    assert.equal(md.validateTeam(Teams.unpack(packed)), null, packed.slice(0, 80));
+    if (mc.validateTeam(Teams.unpack(packed))) only++;
+  }
+  assert.ok(only > 50, `${only} equipos usan algo prohibido en M-C`);
+  assert.equal(rules.formats[MD].modelFormat, MC);
+  const dex = id => fs.readFileSync(path.join(root, `vgc_ai/resources/dex-${id}.json`), 'utf8');
+  assert.equal(dex(MD), dex(MC), 'la red de M-C solo vale en M-D mientras la Pokédex sea la misma');
 });
 
 test('partidas completas de M-C con megaevolución; M-A y Reg. G siguen practicándose', {skip: skipPool}, () => {

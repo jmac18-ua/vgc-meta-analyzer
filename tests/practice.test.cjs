@@ -50,3 +50,27 @@ test('práctica local con un equipo importado, editado y reimportado (09b)', {
   repeated[1]=team[0];
   assert.throws(()=>play({teams:[parse({format,team:repeated}).packed,pool.teams[3][1]]}),/incompatible/);
 });
+
+test('un Pokémon que solo puede apoyar a un compañero debilitado no deja la partida atascada', {
+  skip:!fs.existsSync('sim/node_modules/pokemon-showdown')
+},()=>{
+  const {Game}=require('../sim/practice.cjs');
+  const {Teams}=require('../sim/node_modules/pokemon-showdown');
+  const mon=(species,move)=>({name:species,species,level:50,nature:'Serious',ability:'',item:'',evs:{},ivs:{},moves:[move]});
+  const mine=[mon('Incineroar','Helping Hand'),...['Garchomp','Rotom','Amoonguss'].map(s=>mon(s,'Memento'))];
+  const foes=['Hatterene','Snorlax','Garchomp','Rotom'].map(s=>mon(s,'Calm Mind'));
+  const game=new Game({teams:[mine,foes].map(t=>Teams.pack(t)),format:'gen9vgc2024regg',seed:[1,2,3,4],validate:false});
+  const {battle}=game;
+  battle.choose('p1','team 1234'); battle.choose('p2','team 1234');
+  for (let i=0;i<12 && battle.p1.pokemon.filter(p=>!p.fainted).length>1;i++) {
+    if (battle.p1.activeRequest.forceSwitch) battle.choose('p1','pass, switch '+(battle.p1.pokemon.findIndex((p,k)=>k>1 && !p.fainted)+1));
+    else { battle.choose('p1','move 1 -2, move 1 1'); battle.choose('p2','move 1, move 1'); }
+  }
+  assert.equal(battle.p1.active[1].fainted,true);
+  const turn=battle.turn, [a,b]=game.choices(battle.p1);
+  assert.deepEqual([a.map(o=>o.cmd),b.map(o=>o.cmd)],[['move 1 -2'],['pass']]);
+  assert.equal(battle.choose('p1','pass, pass'),false);
+  assert.equal(battle.choose('p1',a[0].cmd+', '+b[0].cmd),true);
+  battle.choose('p2','move 1, move 1');
+  assert.equal(battle.turn,turn+1);
+});

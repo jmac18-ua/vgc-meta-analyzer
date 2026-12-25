@@ -69,6 +69,22 @@ def test_base_trial_rule():
         assert not result["adoptar"] and [k for k, ok in result["comprobaciones"].items() if not ok] == [key]
 
 
+def test_hidden_information_is_not_an_illegal_choice():
+    from vgc_ai.agents.suite import pairs
+    from vgc_ai.train.base_trial import decide
+    from vgc_ai.train.teach_trial import merge
+    old, new, direct = cross([.1, .2] * 10), cross([.3, .4] * 10), cross([.6] * 20)
+    hidden, forbidden = dict(cross([.6] * 20, 3), illegal={"a": 0, "b": 0}), dict(cross([.6] * 20, 3), illegal={"a": 1, "b": 0})
+    assert decide(new, old, hidden, (1.6, 1.6))["adoptar"]
+    assert not decide(new, old, forbidden, (1.6, 1.6))["comprobaciones"]["legalidad"]
+    # Un cruce antiguo no separa los motivos: todos sus rechazos cuentan, también al unirlo con otros.
+    assert merge([hidden, cross([.6] * 20, 2)])["illegal"]["a"] == 2
+    # La confirmación de 32e no repite ninguna pareja de los ensayos anteriores.
+    played = {*pairs(30, 60, 1), *pairs(30, 240, 2)}
+    left = pairs(30, 900, 3, exclude=((1, 60), (2, 240)))
+    assert not played & set(left) and len(left) + len(played) == 435 and pairs(30, 60, 1) == pairs(30, 60, 1, exclude=())
+
+
 def test_compact_observations_keep_the_mixture():
     from vgc_ai.sim.obs import OBS_DIMS
     from vgc_ai.train.model import PolicyValueNet

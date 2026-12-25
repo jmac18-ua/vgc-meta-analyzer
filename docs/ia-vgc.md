@@ -114,7 +114,7 @@ Con el mismo protocolo, la primera red ganó 11/160 contra el heurístico. La me
 
 **Cuidado con el sorteo (23/12).** La misma red ganó el 25,6 % al heurístico con las 20 parejas de equipos del 18/12 y el 10,6 % con otras 20. Al repetir las primeras se obtuvieron de nuevo 41 victorias de 160, así que la red y el código no cambiaron. Las cifras de la tabla solo permiten comparar redes con las mismas parejas y no miden su fuerza general. Los próximos ensayos usan 60.
 
-**Referencia vigente (24/12).** Con la IA por reglas que tiene en cuenta campos y pantallas, la red `mc2-r35-20261218` gana el 14,6 % (IC 95 % 10,0–19,4) en 60 parejas. Contra MCTS se mantiene el 14,6 %. Véase la tarea 41 en el registro. El ensayo 32c no la ha sustituido, aunque su candidata le gana el 59,4 % de las partidas.
+**Referencia vigente (24/12).** Con la IA por reglas que tiene en cuenta campos y pantallas, la red `mc2-r35-20261218` gana el 14,6 % (IC 95 % 10,0–19,4) en 60 parejas. Contra MCTS se mantiene el 14,6 %. Véase la tarea 41 en el registro. Los ensayos 32c, 32d y 32e no la han sustituido. En 32e, con 4.652 parejas, la candidata de 32d le gana el 74,8 % de las partidas y consigue el 42,5 % contra la IA por reglas, frente al 19,3 % de la actual. Incumplió la condición de jugadas ilegales por un fallo de la máscara, ya corregido. Usarla como excepción depende del jugador.
 
 **Referencia anterior (23/12).** Las cifras de esta sección usan equipos que empezaban con la habilidad de su mega. Con los equipos corregidos y 60 parejas, la red gana el 15,2 % al heurístico y el 14,6 % a MCTS. Véase la tarea 35 en el registro.
 
@@ -132,7 +132,7 @@ $env:VGC_FORMAT = 'gen9championsvgc2026regmc'
 
 El programa reajusta la red dos veces con los mismos datos, una con las correcciones y otra sin ellas (control). Después ambas y la anterior juegan contra el heurístico, y la enseñada también contra la anterior. Exige 60 correcciones para entrenar, 12 reservadas y 10 emparejamientos, y el panel muestra cuánto falta. `--rehearsal` prueba el circuito con menos, pero nunca adopta.
 
-5. Leer la decisión en `runs/teach/`. La regla está escrita en el código antes de ver resultados. Pide mejorar a la red anterior contra el heurístico, no quedar por debajo del control, no retroceder contra la anterior, conservar el ajuste a decisiones reales y no producir jugadas rechazadas. Exportar a ONNX y cambiar el rival sigue siendo un paso manual. Guardar una corrección no modifica la red que está jugando.
+5. Leer la decisión en `runs/teach/`. La regla está escrita en el código antes de ver resultados. Pide mejorar a la red anterior contra el heurístico, no quedar por debajo del control, no retroceder contra la anterior, conservar el ajuste a decisiones reales y no elegir jugadas que la petición ya prohibía. Exportar a ONNX y cambiar el rival sigue siendo un paso manual. Guardar una corrección no modifica la red que está jugando.
 
 El informe separa `correcciones_train` de `correcciones_reservadas`. La primera indica si la red memoriza lo enseñado y la segunda si lo aplica a otras parejas de equipos. Una corrección expresa el criterio del jugador, que también puede equivocarse. Por eso decide la evaluación en partidas y no el acierto sobre las correcciones.
 
@@ -142,7 +142,11 @@ Los pesos de entrenamiento se exportan mediante [export_onnx.py](../vgc_ai/serve
 
 El rival experimental M-C usa `mc2-r35-20261218`, época 8, ONNX FP32. En la primera práctica medida, el proceso Python utilizó 68 MiB y la latencia p95 fue de 2,72 ms sobre once decisiones, sin incluir el arranque. Medir sesiones más largas antes de extrapolar. Si la red falla, el agente por reglas puede resolver el turno. Registrar las sustituciones para que los resultados no se atribuyan a la red por error.
 
-El copiloto permanece limitado a Reg. G. Una sugerencia se asocia a la petición actual y pierde vigencia cuando cambia el turno. La probabilidad que asigna la política a una acción no equivale a la de ganar. La conexión con el cliente oficial queda pendiente de validación en una partida privada permitida.
+El copiloto funciona en los reglamentos con red (Reg. G, M-C y M-D), en la práctica y en partidas de Showdown. Cada proceso carga la red de un reglamento, así que al cambiar de sala a otro se arranca uno nuevo. En M-D usa la red de M-C, lo que solo se permite mientras los dos Pokédex sean idénticos byte a byte.
+
+En directo, [briefing.cjs](../sim/briefing.cjs) explica cada opción con el daño, los riesgos y el orden de velocidad. Reconstruye el campo con lo que el jugador puede ver. Cada ataque del rival indica si ya lo ha usado, si está en su hoja abierta o si se supone. Si el cálculo falla, la sugerencia se muestra sin explicación.
+
+Una sugerencia se asocia a la petición actual y pierde vigencia cuando cambia el turno. La probabilidad que asigna la política a una acción no equivale a la de ganar. La conexión con el cliente oficial queda pendiente de validación en una partida privada permitida.
 
 Para reproducir el experimento, seguir los [comandos, versiones y huellas](evaluacion-mc2.md) y la [guía de recuperación](recuperacion.md). En equipos con poca RAM, ejecutar por separado importación, entrenamiento y evaluación. Antes de entrenar, congelar datos, anotar el destino de salida y conservar la versión anterior.
 
@@ -179,6 +183,26 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 
 ## Registro de cambios
 
+### 25/12/2026 · Tareas 13, 14 y 02c · Copiloto explicado y Reg. M-D provisional
+
+- **Motivo** — El copiloto daba órdenes sin razones y solo en Reg. G. M-D es el reglamento actual y no se podía practicar porque aún no hay estadísticas con las que crear equipos.
+- **Equipos de M-D** — [provisional.py](../vgc_ai/data/provisional.py) toma las hojas abiertas de las partidas públicas guardadas y equipos de M-C a los que cambia parte de los Pokémon por versiones vistas en M-D. Salen 200 equipos legales, 12 de ellos vistos tal cual, y 105 usan algo prohibido en M-C. Otros 100 distintos se reservan para evaluar. Llevan la marca `provisional` y el entrenamiento los rechaza.
+- **Red prestada** — M-D declara `modelFormat` y carga la red de M-C. La comprobación previa exige el mismo Pokédex, vocabulario y salidas de referencia. La red nunca ha visto las 24 especies y 12 objetos que M-C prohibía.
+- **Evaluación en M-D** — 400 partidas por cruce, 100 parejas de equipos, semilla 1. Ninguna jugada ilegal, rechazada ni partida sin terminar.
+
+| Cruce en M-D | Victorias | IC 95 % |
+|---|---:|---:|
+| Red actual contra la IA por reglas | 22,8 % | 18,2–27,0 |
+| Red candidata de 32d contra la IA por reglas | 46,2 % | 41,5–51,0 |
+| Red candidata contra la actual | 72,2 % | 67,0–77,5 |
+
+- **Decisión** — M-D queda habilitado con la red actual y un aviso. La candidata gana 23,5 puntos más contra la IA por reglas (17,2–29,8), pero no se exporta. Usarla como excepción sigue siendo decisión del jugador.
+- **Copiloto** — El texto nombra al objetivo, en vez de «rival A». Se añaden rangos de daño, golpes al compañero, ataques sin efecto, lo peor que recibe quien entra, amenazas del rival y orden de velocidad con Viento Afín y Espacio Raro. Banda Focus y Robustez se tienen en cuenta cuando se conocen, y se avisa si un ataque necesita un turno de carga.
+- **Fallo corregido** — El proceso del copiloto se conservaba al pasar a una sala de otro reglamento, y habría aconsejado con otra red y otro Pokédex. Con un solo reglamento no se notaba.
+- **Pruebas** — La explicación coincide con la de la práctica en las 752 opciones comparadas de M-C, las 831 de M-D y 1.709 de 1.711 en Reg. G. Las dos restantes son Final Gambit, que ahora se omite. Casos nuevos en `briefing.test.cjs`, `copilot.test.cjs`, `champions-next.test.cjs`, `test_sim.py` y `test_champions.py`. Tres salas simuladas por la API, con BO3 y hoja abierta, respondieron en 0,3 a 0,4 segundos por turno, espera entre consultas incluida.
+- **Límites** — Los equipos provisionales no reflejan el uso real de M-D: hay solo 12 equipos vistos y el resto hereda el estilo de M-C. Los de evaluación salen del mismo método. La explicación no cuenta críticos, prioridad ni objetos sin revelar, y los puntos de estadística del rival se dan como dos extremos. No se ha probado con el cliente oficial.
+- **Aprendizaje transferible** — Reutilizar un modelo en un dominio vecino es razonable si se comprueba que las entradas significan lo mismo y se mide allí. Al explicar una recomendación, separar lo observado de lo supuesto importa tanto como el número. Y lo que se guarda en memoria debe llevar la clave completa de su contexto, aquí el reglamento.
+
 ### 24/12/2026 · Tarea 14 · Daño mostrado: habilidades, tipo final y varios golpes
 
 - **Motivo** — El daño que se ve al jugar ignoraba las habilidades que anulan un tipo, aunque el rival ya las hubiera mostrado. Al corregirlo se vio que la calculadora tenía errores mayores.
@@ -190,16 +214,69 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 - **Límites** — En los movimientos de 2 a 5 golpes la calculadora supone 3 y lo indica. La probabilidad de derrota con varios golpes es aproximada. No se cuentan las habilidades del compañero que atraen o bloquean ataques, como Pararrayos.
 - **Aprendizaje transferible** — Una calculadora que coincide en los casos sencillos puede fallar en los que cambian el dato de entrada. Conviene probar un ejemplo de cada mecanismo.
 
-### 24/12/2026 · Tarea 32d · Red base con 10.000 partidas, protocolo
+### 24/12/2026 · Tarea 32e · Nueva confirmación, no adoptada por una jugada ilegal que permitía la máscara
+
+- **Motivo** — La red de 32d cumplió las condiciones de fuerza, pero falló la de cero jugadas rechazadas por un defecto de la evaluación.
+- **Cambio en las partidas simuladas** — [battle.py](../vgc_ai/sim/battle.py) distingue los dos tipos de rechazo de Showdown. Si depende de algo oculto, como los ataques que bloquea Sellar, ese lado vuelve a decidir con la petición corregida, igual que en la aplicación. Si la petición ya prohibía la jugada, se cuenta como ilegal y se juega la opción por defecto.
+- **Cambio en la regla** — La condición de legalidad pasa a ser «ninguna jugada que la petición ya prohibiera». Se aplica también a los ensayos con correcciones del jugador. Los cruces antiguos no separaban los motivos, así que en ellos sigue contando cualquier rechazo.
+- **Tiempo límite (tarea 22)** — Si el simulador no responde en 60 segundos, se cierra su proceso y la partida termina con un error claro. Antes esperaba sin fin.
+- **Pruebas** — Tres nuevas y una cambiada en `test_sim.py`, y una nueva en `test_pilot_mixture.py`. Se repitieron 1.004 partidas guardadas sin rechazos y salieron idénticas. Las que tenían Sellar ahora vuelven a preguntar, sin jugadas ilegales.
+- **Regla de la confirmación, escrita antes de jugar** — [confirm_trial.py](../vgc_ai/train/confirm_trial.py) mide la red `pilot-mc5-20261224-o2-s10000-r15-2` sin reentrenar, en todas las parejas que no salieron en la selección ni en la confirmación de 32d, con las semillas 23 y 31. Se adopta solo si se cumplen las cuatro condiciones: mejora contra la IA por reglas con límite inferior mayor que 0, al menos el 50 % contra la red anterior con límite inferior del 45 %, NLL real no peor en más de 0,02 y ninguna jugada ilegal. MCTS no se repite.
+- **Corrección posterior del tamaño** — El texto previo anunciaba 164 parejas y 1.312 partidas por cruce, porque suponía 30 equipos reservados. Son 100, con 4.950 parejas posibles. Quedaban 4.652 libres y se jugaron todas, como pedía la regla: 37.216 partidas por cruce y 2 horas y 17 minutos, en vez de unos 10 minutos. Las condiciones no cambiaron.
+- **Límites conocidos antes de empezar** — Las parejas son nuevas, pero los equipos son los mismos. La NLL real no cambia respecto a 32d, porque la red es la misma. Esta tanda agota las parejas libres, así que no habrá otra confirmación posible con estos equipos.
+- **Partidas simuladas guardadas** — El cambio de `battle.py` invalida la reserva de `data/sim`. Un nuevo entrenamiento con partidas simuladas tendrá que volver a generarlas.
+
+| Rival | Red nueva | Red anterior | Diferencia, IC 95 % |
+|---|---:|---:|---:|
+| IA por reglas | 42,5 % | 19,3 % | +23,2 puntos (22,4 a 24,1) |
+| Red anterior | 74,8 % | | intervalo 74,1–75,4 % |
+
+- **Decisión** — No adoptada. Cumple las tres condiciones de fuerza y ajuste, con cifras casi iguales a las de 32d. Al remuestrear equipos, la mejora queda entre 21,4 y 25,0 puntos. Falla la de legalidad: 12 jugadas que la petición prohibía, en 2 de sus 74.432 partidas.
+- **Causa** — Las dos partidas se repitieron con el mismo resultado. A un Pokémon solo le quedaba un movimiento de apoyo, Motivación, y su compañero estaba debilitado. [actions.py](../vgc_ai/sim/actions.py) no admitía apoyar a un compañero debilitado, la máscara quedaba vacía y ofrecía solo «movimiento 1», que estaba bloqueado. La red no podía elegir otra cosa. A la IA por reglas le ocurrió lo mismo 11 veces en otra partida.
+- **Arreglo, después de decidir** — Si no queda ninguna otra jugada, la máscara permite el movimiento de apoyo. No tiene efecto, pero es legal. Las tres partidas repetidas tienen el mismo ganador y los mismos turnos, ya sin jugadas ilegales.
+- **El mismo fallo en la aplicación** — [practice.cjs](../sim/practice.cjs) ofrecía solo «Pasar» en ese caso, y Showdown no deja pasar con un Pokémon vivo, así que el jugador no podía continuar. Corregido.
+- **Rechazos por información oculta** — Hubo en 33 partidas de los tres cruces. En todas el agente volvió a decidir.
+- **Pruebas del arreglo** — Una nueva en `test_sim.py` y otra en `practice.test.cjs`, con el caso completo en el simulador. Pasan las pruebas de Python en Windows, salvo `test_api`, que no se ejecutó por falta de `httpx`, y las del servicio y el entrenamiento repartido en WSL. Pasan las de Node, incluidas las partidas contra las redes, salvo las tres del servidor privado de Showdown y `p0.test.ts`, que no se ejecutaron. La prueba de latencia del servicio falló una vez con otras pruebas en marcha (175 ms frente a un límite de 100) y pasó dos veces sola.
+- **Qué queda por decidir** — No hay parejas libres para otra confirmación, y la regla no se reinterpreta. Usar esta red como excepción, sabiendo que el incumplimiento venía de la máscara, corresponde al jugador. No se ha exportado a ONNX ni se usa en la aplicación.
+- **Límites** — Los 100 equipos se han usado en varios ensayos. La red sigue por debajo de la IA por reglas. MCTS no se repitió y no se ha medido contra personas. Los datos reales ya convertidos no se han regenerado con la máscara corregida.
+- **Aprendizaje transferible** — Una condición de «cero fallos» mide todo el sistema y no solo la red, y se vuelve más exigente cuantas más partidas se juegan. Conviene comprobar la máscara contra el simulador en los finales de partida, donde quedan pocas opciones. Y calcular el tamaño de un ensayo con el código que lo va a jugar, no a mano.
+
+### 24/12/2026 · Tarea 32d · Red base con 10.000 partidas, mejor pero no adoptada por la regla
 
 - **Motivo** — En 32c la red mejoraba con más partidas y la curva no se había frenado. La red parecía memorizar las decisiones reales, y la confirmación con 60 parejas solo detectaba mejoras de unos 8 puntos.
 - **Preguntas** — Si 10.000 partidas simuladas mejoran a 3.500, y si conviene dar menos peso a las decisiones reales.
 - **Diseño** — [base_trial.py](../vgc_ai/train/base_trial.py) entrena seis redes desde cero: peso real de 0,35 y de 0,15, con tres semillas. Todas usan la observación v2, que en 32c no perjudicó. Las 10.000 partidas incluyen las 3.500 de 32c. Mismos datos reales, validación, épocas y parada que en 32c.
 - **Selección** — 240 partidas por red contra la IA por reglas, en 60 parejas del sorteo 20261228. Se elige igual que en 32c. Las tres redes de 32c con 3.500 partidas y v2 juegan las mismas parejas como referencia de la curva, sin poder ser elegidas.
-- **Confirmación** — 960 partidas por cruce en 240 parejas del sorteo 20261229, el cuádruple que en 32c. Se aplican las mismas cuatro condiciones de 32c, sin cambios. MCTS se mide en 60 parejas y no decide.
+- **Confirmación** — 1.920 partidas por cruce en 240 parejas del sorteo 20261229, el cuádruple que en 32c. El protocolo publicado decía 960 por un error de cálculo en este texto. Las parejas y las semillas son las previstas. Se aplican las mismas cuatro condiciones de 32c, sin cambios. MCTS se mide en 60 parejas y no decide.
 - **Memoria** — Con 32c, unir los bloques y las dos fuentes necesitaba el doble de memoria. Ahora se copian a un espacio reservado y las fuentes se leen por separado, con el mismo resultado.
-- **Límites conocidos antes de empezar** — Solo hay 30 equipos reservados, que dan 435 parejas posibles. Muchas de las 240 ya se jugaron en otros ensayos y todas comparten equipos, así que el intervalo por parejas es optimista. El informe añade otro que remuestrea equipos, solo como información.
-- **Resultado** — Pendiente. Esta regla se escribió antes de entrenar las redes del ensayo.
+- **Límites conocidos antes de empezar** — Solo hay 100 equipos reservados, usados también en otros ensayos. Las parejas comparten equipos, así que el intervalo por parejas es optimista. El texto original decía 30 equipos por error. El informe añade otro que remuestrea equipos, solo como información.
+- **La regla se publicó antes de conocer el resultado y no se ha cambiado.**
+
+**Selección.** 720 partidas por variante contra la IA por reglas, con las mismas 60 parejas. La red anterior gana el 12,1 %.
+
+| Partidas simuladas | Peso real | Victorias | IC 95 % |
+|---:|---:|---:|---:|
+| 3.500, redes de 32c | 0,35 | 26,9 % | 22,6–31,4 % |
+| 10.000 | 0,35 | 35,7 % | 31,1–40,0 % |
+| 10.000 | 0,15 | 42,6 % | 38,8–46,7 % |
+
+**Confirmación.** Red `pilot-mc5-20261224-o2-s10000-r15-2`, en otras 240 parejas. MCTS usa 60.
+
+| Rival | Red nueva | Red anterior | Diferencia, IC 95 % |
+|---|---:|---:|---:|
+| IA por reglas | 43,3 % | 18,2 % | +25,1 puntos (21,5 a 28,8) |
+| MCTS, no decide | 38,5 % | 10,8 % | +27,7 puntos (21,9 a 33,5) |
+| Red anterior | 74,5 % | | intervalo 71,4–77,5 % |
+
+- **Decisión** — No adoptada. Cumple las tres condiciones de fuerza y ajuste: mejora contra la IA por reglas, gana a la red anterior y la NLL real baja de 1,622 a 1,482. Falla la de legalidad, que pedía cero jugadas rechazadas y hubo 3, todas en una partida de las 3.840 que cuentan para la regla.
+- **Causa de los rechazos** — Se repitió esa partida con el mismo resultado. El rival usó Sellar, que impide usar los ataques que ambos comparten. Showdown no dice cuáles están bloqueados hasta que se intenta uno. En ese momento lo rechaza y envía una petición corregida. No es una jugada que la red supiera prohibida. La red repitió Protección tres turnos porque su observación no incluye Sellar, un límite ya anotado en 36.
+- **Defecto de la evaluación** — Tras un rechazo, [battle.py](../vgc_ai/sim/battle.py) juega la opción por defecto en vez de volver a preguntar al agente. La aplicación sí vuelve a preguntar. Le ocurre a cualquier agente: la IA por reglas tuvo 4 rechazos por la misma causa en las parejas de selección, y la red elegida otros 2 contra MCTS.
+- **Más partidas ayudan** — Con el mismo peso real, pasar de 3.500 a 10.000 partidas suma 8,8 puntos (3,6–13,6). Es un resultado exploratorio de las parejas de selección.
+- **Menos peso real ayuda** — Con 10.000 partidas, bajar de 0,35 a 0,15 suma 6,9 puntos (2,1–12,1). La NLL real no empeora: de 1,482 a 1,541, frente a 1,501–1,551 con 0,35. También es exploratorio. No demuestra que la causa fuera la memorización.
+- **Límites** — El intervalo que remuestrea equipos es más ancho, de 18,8 a 31,3 puntos, y también excluye el 0. Solo hay 100 equipos reservados. La red sigue por debajo de la IA por reglas y de MCTS. No se ha medido contra personas.
+- **Coste** — 1 hora y 21 minutos de entrenamiento y evaluación, con un pico de 923 MB. La red elegida no se ha exportado a ONNX ni se usa en la aplicación.
+- **Siguiente paso propuesto** — Tarea 32e: volver a preguntar al agente tras un rechazo, contar como ilegal solo lo que la petición ya prohibía y repetir la confirmación una vez, sin reentrenar.
+- **Aprendizaje transferible** — «Cero rechazos» parecía una condición de seguridad trivial y mezclaba dos cosas: errores del agente e información que el juego oculta. Conviene comprobar qué puede hacer fallar cada condición antes de fijarla. Si una falla por un defecto de la medida, se arregla la medida y se repite con una regla nueva escrita de antemano, no se reinterpreta el resultado.
 
 ### 24/12/2026 · Ver los seis Pokémon de la IA durante el combate
 

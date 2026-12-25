@@ -60,6 +60,7 @@ class Mon:
     fainted: bool = False
     slot: int = -1            # 0/1 si activo
     effects: dict = field(default_factory=dict)     # EFFECTS -> Timer, cuenta de Canto Mortal o True
+    paradox: str = ""         # «protosynthesisspa»: estadística que potencia. Fuera de la observación de la red
     request_pos: int = -1     # posición en request.side.pokemon
 
     def set_species(self, species: str):
@@ -223,6 +224,7 @@ class Tracker:
             m.revealed = True
             m.last_move = ""   # reseteo del historial
             m.acted = False
+            m.paradox = ""
             m.boosts = {k: 0 for k in BOOST_KEYS}
             slot = "ab".index(ident[2])
             old = self.active[side][slot]
@@ -357,6 +359,10 @@ class Tracker:
             if m:
                 m.item = to_id(a[2]) if len(a) > 2 and a[2] else m.item
             self.tera_used[a[0][:2]] = True
+        elif tag in ("-start", "-end") and to_id(a[1]).startswith(("protosynthesis", "quarkdrive")):
+            m = self._mon(a[0])
+            if m:
+                m.paradox = to_id(a[1]) if tag == "-start" else ""
         elif tag == "-item":
             m = self._mon(a[0])
             if m:

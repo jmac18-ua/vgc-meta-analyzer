@@ -26,6 +26,10 @@ async function assistant(page){
   const click=name=>page.getByRole('button',{name,exact:typeof name==='string'}).click();
   const nav=name=>page.getByRole('navigation',{name:'Principal'}).getByRole('button',{name}).click();
   await nav('Mis equipos');
+  // El apartado se abre en el reglamento más reciente con red. Este recorrido usa Reg. G, donde existe Flutter Mane.
+  const format=page.locator('.sd-work').getByRole('combobox',{name:'Reglamento'});
+  await format.locator('option[value="gen9championsvgc2026regma"]').waitFor({state:'attached'});
+  await format.selectOption('gen9vgc2024regg');
   await click(/Calcular daño/);
   await page.getByLabel('Set del atacante',{exact:true}).fill('Flutter Mane\nAbility: Protosynthesis\nLevel: 50\n- Moonblast');
   await page.getByLabel('Set del defensor').fill('Incineroar\nAbility: Intimidate\nLevel: 50\n- Fake Out');
@@ -74,10 +78,10 @@ async function assistant(page){
     await click('Empezar combate');
     const turn=page.getByRole('heading',{name:'Turno 1'});
     await turn.waitFor();
-    const log=await page.locator('.vgc-log').innerText();
+    const log=await page.locator('.vgc-story .vgc-log').innerText();
     await page.reload();
     await turn.waitFor();
-    assert.equal(await page.locator('.vgc-log').innerText(),log);
+    assert.equal(await page.locator('.vgc-story .vgc-log').innerText(),log);
     if(!ma){
       // Elige la primera acción de cada Pokémon. Si el simulador la rechaza, prueba la siguiente.
       const slots=page.locator('.vgc-slots button');

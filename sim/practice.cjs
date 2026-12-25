@@ -324,6 +324,12 @@ class Game {
         }
       });
       if (!a.trapped && !a.maybeTrapped) list.push(...bench);
+      // Solo queda apoyar a un compañero debilitado: no hace nada, pero Showdown no deja pasar con un Pokémon vivo.
+      if (!list.length) a.moves.forEach((mv,j)=>{
+        if (mv.disabled || mv.pp===0 || mv.target!=='adjacentAlly') return;
+        const type=moveType(battle,p,mv.id,'',undefined), to=side.active[1-i]?.name || '';
+        list.push({cmd:'move '+(j+1)+' '+(i-2),label:mv.move+(to?' → Aliado '+to:''),score:0,kind:'move',name:mv.move,type,status:true,target:i-2,to,mod:''});
+      });
       return list.length ? list : [pass];
     });
   }
@@ -489,14 +495,16 @@ function play({teams,selection,format,peek,step:expected}) {
 }
 
 // Proceso del copiloto (13): se conserva entre partidas (revancha) y se cierra al apagarlo o al salir.
-let copilotAgent=null;
+let copilotAgent=null, copilotFormat='';
 async function copilotOn(format, Copilot) {
-  if (format !== rules.default) throw Error('El copiloto solo está disponible en reglamentos con modelo (Reg. G).');
+  if (!rules.formats[format]?.ai) throw Error('Este reglamento no tiene red neuronal para el copiloto.');
+  if (copilotAgent && copilotFormat!==format) copilotOff();       // cada proceso sirve a un solo reglamento
   if (!copilotAgent) {
     const agent=new (Copilot || require('./neural.cjs').NeuralRival)();
     try { await agent.start(format,'p1',{mode:'copilot',k:3}); }
     catch (err) { agent.close(); throw err; }
     copilotAgent=agent;
+    copilotFormat=format;
   }
   return new (require('./copilot.cjs').PracticeCopilot)(copilotAgent);
 }
@@ -540,7 +548,7 @@ async function playAsync(msg, Agent, Copilot) {
     if (game.battle.ended) game.agent.close();
   }
   if (msg.teams) {
-    if (msg.copilot && game.format === rules.default) {
+    if (msg.copilot && rules.formats[game.format]?.ai) {
       try { game.copilot=await copilotOn(game.format, Copilot); }
       catch (err) { copilotOff(); out={...out,error:'No se pudo activar el copiloto: '+err.message}; }
     } else copilotOff();

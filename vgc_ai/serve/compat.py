@@ -119,9 +119,10 @@ def verify(model_dir: str | Path, fmt: str | None = None, run_probes: bool = Tru
     m = json.loads(path.read_text(encoding="utf8"))
     check("esquema", m.get("schema") == SCHEMA, f"{m.get('schema')}")
     rule = config.RULES["formats"].get(fmt, {})
-    if rule.get("practiceModel"):
+    if rule.get("practiceModel") or rule.get("modelFormat"):
         check("Pokédex", m.get("dex_sha256") == dex_hash(fmt), fmt)
-    check("reglamento", m.get("format") == fmt and bool(rule.get("ai")),
+    # Una red prestada exige la misma Pokédex byte a byte (comprobación anterior) y, abajo, el mismo vocabulario.
+    check("reglamento", m.get("format") == rule.get("modelFormat", fmt) and bool(rule.get("ai")),
           f"modelo {m.get('format')}, pedido {fmt}" + ("" if rule.get("ai") else " (sin IA habilitada)"))
     try:
         config.require_ai(fmt)

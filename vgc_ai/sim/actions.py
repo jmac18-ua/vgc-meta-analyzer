@@ -103,6 +103,10 @@ def build_masks(tr: Tracker) -> dict:
             if not act.get("trapped") and not act.get("maybeTrapped"):
                 for i in bench_ok:
                     m[SW0 + i - 2] = 1
+            if m.sum() == 0:    # solo queda apoyar a un compañero debilitado (Motivación, Refuerzo): no hace nada, pero es legal
+                for mi, mv in enumerate(moves[:4]):
+                    if mv.get("target") in TARGET_ALLY_ONLY and not mv.get("disabled") and mv.get("pp", 1) != 0:
+                        m[mi * 4 + 3] = 1
             if m.sum() == 0:
                 m[0] = 1  # p.ej. 'struggle' / movimiento forzado: 'move 1'
         masks.append(m)

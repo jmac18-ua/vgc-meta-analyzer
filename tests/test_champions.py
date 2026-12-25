@@ -24,10 +24,11 @@ def test_registro_por_reglamento():
     assert config.mechanics(MA) == {"tera": False, "mega": True, "statPoints": True, "teamSize": 6}
     config.require_build(config.DEFAULT_FORMAT)
     config.require_build(MA)
-    # 02c: M-C se construye con su simulador (master fijado); M-D espera a tener estadísticas.
+    # 02c: M-C y M-D usan su simulador (master fijado). M-D toma prestada la red de M-C.
     config.require_build("gen9championsvgc2026regmc")
-    with pytest.raises(ValueError, match="no está habilitada"):
-        config.require_build("gen9championsvgc2026regmd")
+    config.require_build("gen9championsvgc2026regmd")
+    assert config.model_format("gen9championsvgc2026regmd") == "gen9championsvgc2026regmc"
+    assert config.model_format("gen9championsvgc2026regmc") == "gen9championsvgc2026regmc"
     assert config.rule("gen9championsvgc2026regmc")["sim"] == "master-71f3f31"
     assert "sim" not in config.rule(MA) and "sim" not in config.rule(config.DEFAULT_FORMAT)
     with pytest.raises(ValueError):  # modelos separados: sin IA neuronal para Champions
@@ -119,3 +120,40 @@ def test_coleccion_champions_separada():
     assert data["format"] == MA and len(data["teams"]) == 200
     default = json.loads(config.pool_path().read_text(encoding="utf8"))
     assert default["format"] == config.DEFAULT_FORMAT
+
+
+MC, MD = "gen9championsvgc2026regmc", "gen9championsvgc2026regmd"
+NEXT = ROOT / "sim" / "vendor" / "pokemon-showdown-71f3f31"
+
+
+@pytest.mark.skipif(not NEXT.exists() or not config.pool_path(MC).exists(), reason="requiere el simulador de M-C y su colección")
+def test_coleccion_provisional(tmp_path, monkeypatch):
+    """02c: equipos legales y reproducibles a partir de hojas vistas; aparte de la evaluación y nunca para entrenar."""
+    from vgc_ai.data import provisional, validation
+    base = json.loads(config.pool_path(MC).read_text(encoding="utf8"))["teams"]
+    moves = lambda packed: packed.split("|")[4].split(",")
+    team = [{"species": provisional._name(m), "item": m.split("|")[2], "ability": m.split("|")[3], "moves": moves(m), "nature": m.split("|")[5]}
+            for m in base[3][1].split("]")]
+    made, real = provisional.build([team], base, MD, MC, n=12, seed=4)
+    assert real == 1 and len(made) == 12
+    assert (made, real) == provisional.build([team], base, MD, MC, n=12, seed=4)
+    assert not any(validation.showdown(MD, teams=[t for _, t in made]))
+    used = {provisional.fingerprint(t) for _, t in made}
+    apart, real = provisional.build([team], base, MD, MC, n=6, seed=4, exclude=used)
+    assert real == 0 and not used & {provisional.fingerprint(t) for _, t in apart}
+    path = tmp_path / "pool.json"
+    path.write_text(json.dumps({"format": MD, "source": "provisional", "teams": made}), encoding="utf8")
+    monkeypatch.setattr(config, "DEFAULT_FORMAT", MD)
+    monkeypatch.setattr(config, "require_sim", lambda *a: None)
+    with pytest.raises(ValueError, match="sin procedencia"):
+        validation.read_pool(path)
+
+
+def test_red_prestada_exige_la_misma_pokedex(tmp_path, monkeypatch):
+    """La red de M-C vale en M-D solo si el Pokédex es idéntico byte a byte."""
+    from vgc_ai.serve import compat
+    (tmp_path / "manifest.json").write_text(json.dumps({"schema": 1, "format": MC, "dex_sha256": compat.dex_hash(MC), "files": {}}), encoding="utf8")
+    ok = lambda name: next(c["ok"] for c in compat.verify(tmp_path, MD)["checks"] if c["name"] == name)
+    assert ok("reglamento") and ok("Pokédex")
+    monkeypatch.setattr(compat, "dex_hash", lambda fmt: "otra")
+    assert not ok("Pokédex")

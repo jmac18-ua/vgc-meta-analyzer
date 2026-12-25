@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import Assistant from './Assistant'
 import Home,{type Section} from './assistant/Home'
 import type {TeachPreset} from './assistant/Teach'
+import LivePanel from './assistant/LivePanel'
 import Analysis, {type AnalysisData} from './Analysis'
 
 const views = {
@@ -123,8 +124,10 @@ function Rankings({data,inspect,team}:{data:Data,inspect:(name:string)=>void,tea
 }
 
 // Cada apartado tiene su propia dirección para que funcionen recargar y volver atrás.
-const SECTIONS:[Section,string,string][]=[['home','inicio','Inicio'],['play','jugar','Jugar'],['teach','ensenar','Enseñar a la IA'],['teams','equipos','Mis equipos'],['meta','metajuego','Metajuego']]
+const SECTIONS:[Section,string,string][]=[['home','inicio','Inicio'],['play','jugar','Jugar'],['teach','ensenar','Enseñar a la IA'],['live','copiloto','Copiloto'],['teams','equipos','Mis equipos'],['meta','metajuego','Metajuego']]
 const fromHash=():Section=>SECTIONS.find(s=>'#'+s[1]===location.hash)?.[0]||'home'
+// Ventana estrecha para tener el copiloto al lado de Showdown.
+const mini=new URLSearchParams(location.search).has('mini')
 
 export default function Showdown({dev=false}:{dev?:boolean}) {
   const endpoint = dev ? 'http://127.0.0.1:3000/api/showdown' : '/api/showdown'
@@ -167,17 +170,18 @@ export default function Showdown({dev=false}:{dev?:boolean}) {
     return ()=>controller.abort()
   },[query,endpoint])
   const filters = 'Elo mínimo '+(query.get('minElo') || '0')+' · '+(query.get('from') || 'Inicio')+' — '+(query.get('to') || 'Hoy')+' UTC'
-  return <main className={'sd'+(dark?' sd-dark':'')}>
-    <header><div className="sd-wrap sd-top">
+  return <main className={'sd'+(dark?' sd-dark':'')+(mini?' sd-mini':'')}>
+    {!mini && <header><div className="sd-wrap sd-top">
       <button className="sd-brand" onClick={()=>go('home')}><span className="sd-logo"/>VGC</button>
       <nav className="sd-tabs" aria-label="Principal">{SECTIONS.map(([id,,name])=><button key={id} aria-current={tab===id?'page':undefined} onClick={()=>go(id)}>{name}</button>)}</nav>
       <button className="sd-theme" onClick={()=>{localStorage.theme=dark?'light':'dark';setDark(!dark)}}>{dark?'Modo claro':'Modo oscuro'}</button>
-    </div></header>
+    </div></header>}
     {tab==='home' && <Home api={api} usage={data?.usage} label={data?title(data.format):''} resume={!!localStorage.getItem('vgc-practice')} go={go}/>}
     <div className="sd-wrap">
       {selected && <Profile api={api} name={selected} data={meta?data:undefined} close={()=>setSelected('')}
         openTeam={team=>{setComposition({team,id:composition.id+1});setSelected('')}}/>}
       {app && <Assistant api={api} inspect={setSelected} section={tab as 'play'|'teach'|'teams'} lesson={lesson} go={go}/>}
+      {tab==='live' && <div className="vgc-app sd-work"><LivePanel api={api} mini={mini}/></div>}
       <div hidden={!meta}>
       <div className="vgc-title vgc-page"><div><h1>Qué se está jugando</h1><p>Partidas públicas de Showdown guardadas en tu equipo.</p></div></div>
       <form className="sd-card sd-filters" onSubmit={e=>{

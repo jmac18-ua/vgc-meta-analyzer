@@ -211,7 +211,7 @@ export function assistant(app:Express) {
       if(toggle) {
         if(!child || session!==token || !last) return res.status(410).json(lost(session));
         if(copilot && !last.copilot) {
-          if(last.format!==DEFAULT_FORMAT) return res.status(400).json({failure:'El copiloto solo está disponible en Reg. G.'});
+          if(!rule(last.format)?.ai) return res.status(400).json({failure:'Este reglamento no tiene red neuronal para el copiloto.'});
           const why=await neuralReady(last.format);
           if(why) return res.status(503).json({failure:why});
         }
@@ -244,7 +244,7 @@ export function assistant(app:Express) {
           teams=[saved.packed,list[Math.floor(Math.random()*list.length)]![1]];
         }
         if(rival==='neural' && !rule(format)?.ai) return res.status(400).json({failure:'Este reglamento no tiene rival neuronal.'});
-        if(copilot && format!==DEFAULT_FORMAT) copilot=false;
+        if(copilot && !rule(format)?.ai) copilot=false;
         if(rival==='neural' || copilot) {
           const why=await neuralReady(format);
           if(why) return res.status(503).json({failure:why});
@@ -405,13 +405,13 @@ export function assistant(app:Express) {
     return copilotToken;
   }
   let live:ChildProcess|undefined, liveIdle:NodeJS.Timeout|undefined, liveQueue:Promise<unknown>=Promise.resolve();
-  let liveLoaded=false;          // el proceso en directo ya tiene la red cargada: no hace falta más memoria
+  let liveLoaded='';          // reglamento cuya red tiene ya cargada el proceso en directo: no hace falta más memoria
   process.once('exit',()=>live?.kill());
   function liveCall(msg:Record<string,unknown>):Promise<Record<string,unknown>> {
     const run=()=>new Promise<Record<string,unknown>>((resolve,reject)=>{
       if(!live) {
         const started=fork('sim/live.cjs',[],{execArgv:['--max-old-space-size=200']});
-        started.once('exit',()=>{if(live===started){live=undefined;liveLoaded=false;}});
+        started.once('exit',()=>{if(live===started){live=undefined;liveLoaded='';}});
         // Proceso auxiliar: no mantiene vivo al servidor por sí solo (lo mantiene el puerto HTTP).
         started.unref();
         started.channel?.unref();
@@ -422,16 +422,24 @@ export function assistant(app:Express) {
       const timer=setTimeout(()=>{cleanup();reject(Error('El copiloto en directo no responde.'));},msg.op==='review' ? 120000 : 20000);
       function cleanup(){clearTimeout(timer);worker.off('message',receive).off('exit',gone);worker.channel?.unref();}
       function gone(){cleanup();reject(Error('El copiloto en directo se cerró.'));}
-      function receive(m:Record<string,unknown>){cleanup();liveLoaded=m.loaded===true;resolve(m);}
+      function receive(m:Record<string,unknown>){cleanup();liveLoaded=typeof m.loaded==='string' ? m.loaded : '';resolve(m);}
       worker.once('message',receive).once('exit',gone);
       worker.send(msg);
     });
     const next=liveQueue.then(run,run);
     liveQueue=next.catch(()=>undefined);
     clearTimeout(liveIdle);
-    liveIdle=setTimeout(()=>{live?.kill();live=undefined;liveLoaded=false;},30*60000);
+    liveIdle=setTimeout(()=>{live?.kill();live=undefined;liveLoaded='';},30*60000);
     liveIdle.unref();
     return next;
+  }
+  /** Motivo por el que no se puede cargar la red del reglamento de una sala. */
+  async function liveReady(room:string) {
+    if(!live) return 'Esa sala ya no está abierta en el copiloto.';
+    const seen=(await liveCall({op:'view'})).rooms as {room:string,format:string}[]|undefined;
+    const format=seen?.find(r=>r.room===room)?.format;
+    if(!format || !rule(format)?.ai) return 'No hay red neuronal para esa sala.';
+    return liveLoaded===format ? undefined : neuralReady(format);
   }
   const loopback=(ip?:string)=>ip==='127.0.0.1' || ip==='::1' || ip==='::ffff:127.0.0.1';
   const liveFailure=(res:Response,e:unknown)=>res.status(503).json({failure:e instanceof Error ? e.message : 'Error del copiloto en directo'});
@@ -457,7 +465,7 @@ export function assistant(app:Express) {
     const {room,ok}=req.body ?? {};
     if(typeof room!=='string' || typeof ok!=='boolean') return res.sendStatus(400);
     try {
-      if(ok && !(live && liveLoaded)) { const why=await neuralReady(DEFAULT_FORMAT); if(why) return res.status(503).json({failure:why}); }
+      if(ok) { const why=await liveReady(room); if(why) return res.status(503).json({failure:why}); }
       const out=await liveCall({op:'allow',room,ok});
       if(out.failure) return res.status(409).json(out);
       res.json({connected:true,rooms:out.rooms ?? []});
@@ -467,7 +475,7 @@ export function assistant(app:Express) {
     const {room}=req.body ?? {};
     if(typeof room!=='string') return res.sendStatus(400);
     try {
-      const why=live && liveLoaded ? undefined : await neuralReady(DEFAULT_FORMAT);
+      const why=await liveReady(room);
       if(why) return res.status(503).json({failure:why});
       const out=await liveCall({op:'review',room});
       if(out.failure) return res.status(409).json(out);

@@ -11,6 +11,8 @@
 //    petición: se deja de aconsejar y se dice por qué. Al reconectar, Showdown reenvía el registro completo
 //    (`|init|battle`) y se empieza una sesión nueva.
 const rules = require('../vgc_ai/resources/formats.json');
+const showdown = require('./showdown.cjs');
+const {briefing} = require('./briefing.cjs');
 
 // Líneas que no se guardan: chat, entradas y salidas de la sala, HTML y nombres.
 const DROP = new Set(['c', 'c:', 'chat', 'j', 'J', 'l', 'L', 'n', 'N', 'join', 'leave', 'name', 'raw', 'html', 'uhtml', 'uhtmlchange', 'pm', 'title', 'badge', 'notify', 'tempnotify', 'tempnotifyoff', 'bigerror', 'hidelines', 'unlink', 'userlist', 'tier-notice']);
@@ -26,6 +28,24 @@ function formatOf(room) {
     if (ids.includes(id) || ids.includes(id.replace(/bo3$/, ''))) return key;
   }
   return id;
+}
+
+const labels = keys => keys.map(k => rules.formats[k]?.label || k);
+const listed = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' y ' + names.at(-1);
+
+/** Set más habitual de una especie en la colección del reglamento: lo que se supone de un rival sin hoja abierta. */
+const pools = new Map();
+function usualSet(format) {
+  if (!pools.has(format)) {
+    let known = null;
+    try {
+      const {loadPool, index} = require('./builder.cjs'), {Dex} = showdown.forFormat(format), dex = Dex.forFormat(format);
+      const {sets} = index(loadPool(format), dex);
+      known = name => (sets.get(dex.species.get(name).name) || sets.get(dex.species.get(name).baseSpecies))?.[0] || null;
+    } catch { known = () => null; }                            // sin colección no se supone nada
+    pools.set(format, known);
+  }
+  return pools.get(format);
 }
 
 function clean(line) {
@@ -53,6 +73,8 @@ class Room {
     this.seen = 0;
     this.last = null;
     this.review = null;
+    this.request = null;
+    this.sheets = {};
   }
 }
 
@@ -67,6 +89,7 @@ class LiveCopilot {
     this.settleMs = settleMs;
     this.rooms = new Map();
     this.agent = null;
+    this.agentFormat = null;
     this.agentRoom = null;
     this.fed = 0;
     this.queue = Promise.resolve();
@@ -101,10 +124,14 @@ class LiveCopilot {
         room.side = req.side?.id || room.side;
         room.rqid = req.rqid ?? null;
         room.waiting = !req.wait && Boolean(req.active || req.forceSwitch || req.teamPreview);
+        room.request = req;
       } else if (op === 'rated') room.rated = true;
       else if (op === 'win' || op === 'tie') { room.ended = true; room.winner = op === 'win' ? a : null; room.waiting = false; }
       else if (op === 'inactive' || op === 'inactiveoff') room.timer = op === 'inactive' ? a : '';
       else if (op === 'error') room.errors.push(a);
+      else if (op === 'showteam') {                             // hojas de equipo abiertas
+        try { room.sheets[a] = showdown.forFormat(room.format).Teams.unpack(line.split('|').slice(3).join('|')) || undefined; } catch { /* sin hoja */ }
+      }
       room.lines.push(line);
     }
     if (room.lines.length > MAX_LINES) room.lines.splice(0, room.lines.length - MAX_LINES);
@@ -115,7 +142,7 @@ class LiveCopilot {
   /** Motivo por el que no se aconseja en esta sala, o '' si se puede. */
   blocked(room) {
     const rule = rules.formats[room.format];
-    if (!this.models.has(room.format)) return `El copiloto solo está disponible en reglamentos con modelo (Reg. G); esta sala es ${rule?.label || room.format}.`;
+    if (!this.models.has(room.format)) return `El copiloto funciona en ${listed(labels([...this.models]))}. Esta sala es de ${rule?.label || room.format}.`;
     if (room.rated) return 'Partida puntuada: la ayuda en directo no está permitida. Al terminar puedes revisarla con el copiloto.';
     if (!room.allowed) return 'Confirma que esta partida admite asistencia (privada, amistosa o de prueba; nunca oficial ni puntuada).';
     if (!room.side) return 'Aún no ha llegado tu petición privada: solo se aconseja en partidas en las que juegas tú.';
@@ -144,30 +171,50 @@ class LiveCopilot {
     return this.queue;
   }
 
+  /** Un proceso del modelo sirve a un solo reglamento: al cambiar de reglamento se arranca otro. */
+  async agentFor(room) {
+    if (this.agent && this.agentFormat === room.format) return this.agent;
+    this.agent?.close();
+    this.agent = this.agentFormat = this.agentRoom = null;
+    const agent = new this.Agent();
+    try { await agent.start(room.format, room.side, {mode: 'copilot', k: 3}); }
+    catch (err) { agent.close(); throw err; }
+    this.agent = agent;
+    this.agentFormat = room.format;
+    return agent;
+  }
+
+  /** Sugerencia para el panel, con su explicación si se puede calcular. Sin ella, el consejo sigue siendo válido. */
+  suggestion(room, rqid, out, state, extra = {}) {
+    const options = out.options.map(o => ({choice: o.choice, text: o.text, prob: o.prob}));
+    let why = null;
+    if (state && room.request && room.request.rqid === (out.rqid ?? rqid)) {
+      try {
+        why = briefing({format: room.format, state, request: room.request, sheet: room.sheets[room.side === 'p1' ? 'p2' : 'p1'],
+          choices: options.map(o => o.choice), usual: usualSet(room.format)});
+      } catch { why = null; }
+    }
+    why?.options.forEach((slots, i) => { options[i].slots = slots; });
+    return {type: 'suggestion', rqid: out.rqid ?? rqid, turn: out.turn, kind: out.kind, value: out.win_prob, latency_ms: out.latency_ms, options,
+      ...(why ? {speeds: why.speeds, threats: why.threats, sheet: Boolean(room.sheets[room.side === 'p1' ? 'p2' : 'p1'])} : {}), ...extra};
+  }
+
   async adviseNow(id) {
     const room = this.rooms.get(id);
     if (!room || room.ended || this.blocked(room) || !room.waiting) return;
     const rqid = room.rqid;
     try {
-      if (!this.agent) {
-        const agent = new this.Agent();
-        await agent.start(room.format, room.side, {mode: 'copilot', k: 3});
-        this.agent = agent;
-      }
+      const agent = await this.agentFor(room);
       if (this.agentRoom !== id) {
-        await this.agent.reset(room.side);
+        await agent.reset(room.side);
         this.agentRoom = id;
         this.fed = 0;
       }
       const lines = room.lines.slice(this.fed);
       this.fed = room.lines.length;
-      const out = await this.agent.feed(lines);
-      if (out.type === 'suggestion') room.last = {type: 'suggestion', rqid: out.rqid ?? rqid, turn: out.turn, kind: out.kind, value: out.win_prob,
-        latency_ms: out.latency_ms, options: out.options.map(o => ({choice: o.choice, text: o.text, prob: o.prob}))};
-      else if (out.type === 'rejected') room.last = out.retry
-        ? {type: 'suggestion', rqid: out.retry.rqid ?? rqid, turn: out.retry.turn, kind: out.retry.kind, value: out.retry.win_prob, latency_ms: out.retry.latency_ms,
-          options: out.retry.options.map(o => ({choice: o.choice, text: o.text, prob: o.prob})), rejected: out.error}
-        : {type: 'rejected', rqid, error: out.error};
+      const out = await agent.feed(lines);
+      if (out.type === 'suggestion') room.last = this.suggestion(room, rqid, out, out.state);
+      else if (out.type === 'rejected') room.last = out.retry ? this.suggestion(room, rqid, out.retry, out.state, {rejected: out.error}) : {type: 'rejected', rqid, error: out.error};
       else if (out.type === 'unreliable') room.last = {type: 'unreliable', rqid, reason: out.reason};
     } catch (err) {
       this.agentRoom = null;               // la próxima vez, sesión nueva con el registro completo
@@ -201,11 +248,7 @@ class LiveCopilot {
     const room = this.rooms.get(id);
     if (!room || !room.ended || !room.side) throw Error('La revisión está disponible al terminar una partida en la que jugabas.');
     if (!this.models.has(room.format)) throw Error('Sin modelo para este reglamento.');
-    if (!this.agent) {
-      const agent = new this.Agent();
-      await agent.start(room.format, room.side, {mode: 'copilot', k: 3});
-      this.agent = agent;
-    }
+    await this.agentFor(room);
     await this.agent.reset(room.side);
     this.agentRoom = null;
     const mine = room.side;
@@ -254,7 +297,7 @@ class LiveCopilot {
   close() {
     for (const t of this.timers.values()) clearTimeout(t);
     this.agent?.close();
-    this.agent = null;
+    this.agent = this.agentFormat = null;
   }
 }
 
@@ -270,10 +313,10 @@ if (require.main === module) {
       try {
         if (msg.op === 'ingest') for (const m of msg.messages || []) live.ingest(m, {host: msg.host});
         if (msg.op === 'allow' && !live.allow(msg.room, msg.ok)) throw Error('No se puede activar la ayuda en esa sala.');
-        if (msg.op === 'review') { process.send({review: await live.reviewRoom(msg.room)}); return; }
+        if (msg.op === 'review') { const review = await live.reviewRoom(msg.room); process.send({review, loaded: live.agentFormat}); return; }
         if (msg.op === 'settle') await new Promise(r => setTimeout(r, live.settleMs + 20)).then(() => live.queue);
-        process.send({rooms: live.view(), loaded: Boolean(live.agent)});
-      } catch (err) { process.send({failure: err.message, loaded: Boolean(live.agent)}); }
+        process.send({rooms: live.view(), loaded: live.agentFormat});
+      } catch (err) { process.send({failure: err.message, loaded: live.agentFormat}); }
     });
   });
 }

@@ -137,7 +137,6 @@ test('funciones, resistencias y megas en Champions', {skip}, () => {
 
 test('errores comprensibles', {skip}, () => {
   const {build, UserError} = require('../../sim/builder.cjs');
-  assert.throws(() => build({format: 'gen9championsvgc2026regmd', state: {}, message: 'hola'}), /no está habilitada/);   // M-D: sin estadísticas aún
   assert.throws(() => build({format: 'gen9ou', state: {}, message: 'hola'}), UserError);
   assert.throws(() => build({format: REGG, state: {packed: 'basura'}, message: 'mejora'}), UserError);
   const start = require('../../data/pool.json').teams[0][1];

@@ -4,10 +4,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 
 export type Mechanics = { tera: boolean, mega: boolean, statPoints: boolean, teamSize: number };
-type Rule = { label?: string, ai?: boolean, build?: boolean, practice?: boolean, pending?: string, pool?: string, mechanics?: Partial<Mechanics> };
+type Rule = { label?: string, ai?: boolean, build?: boolean, practice?: boolean, pending?: string, provisional?: string, pool?: string, mechanics?: Partial<Mechanics> };
 export type FormatInfo = {
   id: string, label: string, build: boolean, practice: boolean, ai: boolean,
-  mechanics: Mechanics, teams: number, pending?: string
+  mechanics: Mechanics, teams: number, pending?: string, provisional?: string
 };
 
 const FILE = 'vgc_ai/resources/formats.json';
@@ -50,7 +50,7 @@ export function formatList(): FormatInfo[] {
     try { teams = r.build ? pool(id).length : 0; } catch { teams = 0; }
     return {
       id, label: r.label ?? id, build: Boolean(r.build), practice: Boolean(r.practice) && teams >= 2, ai: Boolean(r.ai),
-      mechanics: mechanics(id), teams, ...(r.pending ? { pending: r.pending } : {})
+      mechanics: mechanics(id), teams, ...(r.pending ? { pending: r.pending } : {}), ...(r.provisional ? { provisional: r.provisional } : {})
     };
   });
 }

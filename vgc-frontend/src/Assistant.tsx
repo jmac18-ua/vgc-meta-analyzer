@@ -10,7 +10,6 @@ import PlaySetup from './assistant/PlaySetup'
 import Robot from './assistant/Robot'
 import type {Section} from './assistant/Home'
 import Teach,{type TeachPreset} from './assistant/Teach'
-import LivePanel from './assistant/LivePanel'
 
 type Team=[string,string]
 type Agent={id:string,label:string,available:boolean,reason?:string,runtime?:string,checked_ms?:number,rss_mb?:number}
@@ -18,7 +17,7 @@ type Agent={id:string,label:string,available:boolean,reason?:string,runtime?:str
 const SAVED='vgc-practice'
 const saved=()=>{try{return localStorage.getItem(SAVED)||''}catch{return ''}}
 const save=(session?:string)=>{try{session?localStorage.setItem(SAVED,session):localStorage.removeItem(SAVED)}catch{/* sin almacenamiento */}}
-type Format={id:string,label:string,build:boolean,practice:boolean,ai:boolean,teams:number,pending?:string}
+type Format={id:string,label:string,build:boolean,practice:boolean,ai:boolean,teams:number,pending?:string,provisional?:string}
 const REGG='gen9vgc2024regg'
 const styles:Record<string,string>={balanced:'Equilibrio',sun:'Sol',rain:'Lluvia',sand:'Arena','trick-room':'Espacio raro',tailwind:'Viento afín'}
 const tera=(p:string[])=>(p[11]||'').split(',')[5]||''
@@ -43,7 +42,6 @@ export default function Assistant({api,inspect,section,lesson,go}:{api:string,in
   const [rematch,setRematch]=useState('')
   const [finished,setFinished]=useState('')
   const [review,setReview]=useState<ReviewPreset>()
-  const [live,setLive]=useState(false)
   const [picks,setPicks]=useState<number[]>([])
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
@@ -57,7 +55,12 @@ export default function Assistant({api,inspect,section,lesson,go}:{api:string,in
   const neuralSupported=format===REGG || !!formats.find(f=>f.id===format)?.ai
   const label=(id?:string)=>formats.find(f=>f.id===(id||REGG))?.label||'Reg. G'
   useEffect(()=>{
-    fetch(api+'/own-teams/formats').then(r=>r.ok?r.json():[]).then(setFormats).catch(()=>{})
+    fetch(api+'/own-teams/formats').then(r=>r.ok?r.json():[]).then((all:Format[])=>{
+      setFormats(all)
+      // El reglamento más reciente con red, igual que en «Jugar».
+      const latest=[...all].reverse().find(f=>f.ai && f.build && f.teams>0)
+      if(latest) setFormat(now=>now===REGG ? latest.id : now)
+    }).catch(()=>{})
   },[api])
   useEffect(()=>{
     const controller=new AbortController()
@@ -128,11 +131,11 @@ export default function Assistant({api,inspect,section,lesson,go}:{api:string,in
   }
   const leave=()=>{if(!game)return;if(game.ended){setRematch(game.session);setFinished(game.review||'');setGame(undefined);save()}else submit({stop:true})}
   const correct=()=>{if(!game)return;const id=game.review;leave();go('teach',id)}
-  const tools=!draft && !calc && !chat && !live
+  const tools=!draft && !calc && !chat
   return <section className="vgc-app sd-work">
     {error && <p role="alert" className="sd-note">{error}</p>}
     {section==='play' && (game
-      ? <Battle game={game} label={label(game.format)} picks={picks} busy={busy} copilot={(game.format??REGG)===REGG} onPicks={setPicks} onSubmit={submit} onMark={mark} onCorrect={correct} onLeave={leave}/>
+      ? <Battle game={game} label={label(game.format)} picks={picks} busy={busy} copilot={!!formats.find(f=>f.id===(game.format??REGG))?.ai} onPicks={setPicks} onSubmit={submit} onMark={mark} onCorrect={correct} onLeave={leave}/>
       : <><div className="vgc-title vgc-page"><div><h1>Jugar contra la IA</h1><p>Elige con qué juegas. Durante la partida podrás marcar los fallos de la IA.</p></div></div>
         {(rematch||finished) && <div className="vgc-panel warm vgc-bar"><p><strong>{finished?'Partida guardada':'Partida terminada'}</strong>¿Qué quieres hacer con ella?</p><div className="vgc-actions">
           {finished && <button className="sd-button" onClick={()=>go('teach',finished)}>Corregir a la IA</button>}
@@ -147,13 +150,12 @@ export default function Assistant({api,inspect,section,lesson,go}:{api:string,in
       {draft && <div className="vgc-panel vgc-sheet"><TeamEditor api={api} draft={draft} busy={busy} onPractice={own=>start({own})} onClose={()=>setDraft(undefined)}/></div>}
       {chat && !draft && <div className="vgc-panel vgc-sheet" hidden={!!calc}><TeamChat api={api} preset={chat} onClose={()=>setChat(undefined)} onEdit={(packed,f)=>setDraft({key:Date.now(),packed,format:f})}/></div>}
       {calc && !draft && <div className="vgc-panel vgc-sheet"><DamageCalc api={api} preset={calc} onClose={()=>setCalc(undefined)}/></div>}
-      {live && <div className="vgc-panel vgc-sheet"><LivePanel api={api} onClose={()=>setLive(false)}/></div>}
       {tools && <>
         <div className="vgc-tools">
           <button onClick={()=>setChat({key:Date.now(),format})}><Robot size={56}/><span><strong>Crear equipo hablando</strong>Cuéntale a la IA qué buscas</span></button>
           <button onClick={()=>setDraft({key:Date.now()})}><span><strong>Importar o crear</strong>Pega un equipo de Showdown</span></button>
           <button onClick={()=>setCalc({key:Date.now(),format})}><span><strong>Calcular daño</strong>Comprueba si aguantas el golpe</span></button>
-          <button onClick={()=>setLive(true)}><span><strong>Copiloto</strong>Sugerencias en partidas permitidas</span></button></div>
+          </div>
         <div className="vgc-panel vgc-sheet"><TeamLibrary api={api} busy={busy} onNew={()=>setDraft({key:Date.now()})} onOpen={(id,version)=>setDraft({key:Date.now(),own:{id,...(version===undefined?{}:{version})}})} onPractice={own=>start({own})}/></div>
         <div className="vgc-panel vgc-sheet"><h2>Ideas de la colección</h2><p>Elige una estrategia y fija los Pokémon que quieras conservar.</p>
       <div className="sd-grid">

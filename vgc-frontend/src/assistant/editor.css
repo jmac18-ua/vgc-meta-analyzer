@@ -67,10 +67,6 @@ div.vgc-actions,p.vgc-actions{display:flex;flex-wrap:wrap;gap:8px 14px;align-ite
 .sd-dark .vgc-copilot .vgc-flag.error{color:#ff8a80}
 .sd-dark .vgc-copilot .vgc-flag.posible{color:#ffcc80}
 /* Copiloto en partidas reales (13, 15) */
-.vgc-live .vgc-live-room{border:1px solid #dfe6ee;border-radius:12px;padding:6px 14px;margin:8px 0}
-.vgc-live .vgc-options{display:flex;flex-direction:column;gap:4px;padding-left:22px}
-.vgc-live code{font-size:12px;opacity:.75}
-.sd-dark .vgc-live .vgc-live-room{border-color:#314658}
 /* Enseñar a la IA (34) */
 .vgc-teach .vgc-teach-body{display:grid;grid-template-columns:200px minmax(0,1fr);gap:20px;margin:10px 0}
 .vgc-teach nav ol{list-style:none;padding:0;margin:0;max-height:520px;overflow:auto}

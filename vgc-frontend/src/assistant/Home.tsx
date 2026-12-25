@@ -3,7 +3,7 @@ import PokemonSprite from '../PokemonSprite'
 import Robot from './Robot'
 
 // Inicio: jugar, corregir partidas pendientes y un vistazo al metajuego.
-export type Section='home'|'play'|'teach'|'teams'|'meta'
+export type Section='home'|'play'|'teach'|'live'|'teams'|'meta'
 type Item={id:string,saved:string,label:string,marks:number[],fixes:number,goods:number,summary:{winner:string,ended:boolean,mine:string[]}}
 const when=(iso:string)=>new Date(iso).toLocaleString('es-ES',{dateStyle:'short',timeStyle:'short'})
 

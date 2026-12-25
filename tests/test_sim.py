@@ -1,4 +1,5 @@
 import random
+import time
 import numpy as np
 import pytest
 from vgc_ai.agents.heuristic import HeuristicAgent
@@ -6,7 +7,7 @@ from vgc_ai.agents.mcts import FRESH, MCTSAgent
 from vgc_ai.data.store import Store
 from vgc_ai.sim.actions import (N_ACT, PASS, SW0, TERA_LO, build_masks, conditional_b, decode_slot, random_action,
                                 to_choice)
-from vgc_ai.sim.battle import Battle
+from vgc_ai.sim.battle import Battle, Bridge
 from vgc_ai.sim.damage import Field, damage_fraction, est_stats, effectiveness
 from vgc_ai.sim.obs import OBS_DIM, OBS_DIMS, _mon_dict, damage_table, encode
 from vgc_ai.sim.rewards import RewardTracker
@@ -161,18 +162,77 @@ BENCH = [("Amoonguss", "leftovers", "regenerator", "protect"), ("Incineroar", "s
 FILLER = [("Garchomp", "", "roughskin", "protect"), ("Rotom", "", "levitate", "protect"), *BENCH]
 
 
-def test_rejected_choice_does_not_cascade(bridge):
-    """Imprison oculto: la petición no marca Protect como deshabilitado y Showdown lo rechaza."""
+def test_hidden_rejection_asks_the_agent_again(bridge):
+    """Imprison oculto: la petición no marca el Protect del segundo activo, Showdown lo rechaza y ese lado vuelve a decidir."""
     jailer = [("Hatterene", "", "healer", "imprison,protect,calmmind"), ("Snorlax", "", "thickfat", "protect,curse"), *BENCH]
     victim = [("Garchomp", "", "roughskin", "protect,swordsdance"), ("Rotom", "", "levitate", "protect,nastyplot"), *BENCH]
     bt = start(bridge, jailer, victim)
     bt.submit({"p1": (mv(0), mv(1)), "p2": (mv(1), mv(1))})          # Imprison / boosts
-    bt.submit({"p1": (mv(2), mv(1)), "p2": (mv(0), mv(1))})          # p2 intenta el Protect bloqueado
-    assert bt.fallbacks == 1                                          # el rechazo legítimo, sin arrastrar más
-    assert bt.tr["p1"].turn == bt.tr["p2"].turn == 3                  # y el turno quedó resuelto del todo
+    assert build_masks(bt.tr["p2"])["b"][mv(0)]                       # la máscara no podía saberlo
+    bt.submit({"p1": (mv(2), mv(1)), "p2": (mv(1), mv(0))})          # p2 intenta el Protect bloqueado
+    assert bt.rejected == {"p1": 0, "p2": 1} and bt.illegal == {"p1": 0, "p2": 0}
+    assert bt.tr["p1"].turn == bt.tr["p2"].turn == 2                  # el turno espera la jugada corregida
+    again = bt.pending()
+    assert list(again) == ["p2"] and not again["p2"]["b"][mv(0)] and again["p2"]["b"][mv(1)]
+    bt.submit({"p2": (mv(1), mv(1))})
+    assert bt.tr["p1"].turn == bt.tr["p2"].turn == 3 and list(bt.pending()) == ["p1", "p2"]
+    assert bt.tr["p2"].team("p2")[0].boosts["atk"] == 4               # dos Danza Espada: se jugó lo elegido
     bt.submit({"p1": (mv(2), mv(1)), "p2": (mv(1), mv(1))})
     assert bt.fallbacks == 1 and bt.tr["p1"].turn == 4
     bt.close()
+
+
+def test_hidden_and_forbidden_rejections_in_the_same_turn(bridge):
+    jailer = [("Hatterene", "", "healer", "imprison,protect,calmmind"), ("Snorlax", "", "thickfat", "protect,curse"), *BENCH]
+    victim = [("Garchomp", "", "roughskin", "protect,swordsdance"), ("Rotom", "", "levitate", "protect,nastyplot"), *BENCH]
+    bt = start(bridge, jailer, victim)
+    bt.submit({"p1": (mv(0), mv(1)), "p2": (mv(1), mv(1))})
+    bt.submit({"p1": (SW0, SW0), "p2": (mv(1), mv(0))})
+    assert bt.illegal == {"p1": 1, "p2": 0} and bt.rejected == {"p1": 1, "p2": 1}
+    assert list(bt.pending()) == ["p2"]                               # p1 ya tiene su opción por defecto
+    bt.submit({"p2": (mv(1), mv(1))})
+    assert bt.tr["p1"].turn == bt.tr["p2"].turn == 3 and list(bt.pending()) == ["p1", "p2"]
+    bt.close()
+
+
+def test_forbidden_choice_counts_as_illegal_and_the_turn_goes_on(bridge):
+    bt = start(bridge, FILLER, FILLER)
+    bt.submit({"p1": (SW0, SW0), "p2": (mv(0), mv(0))})               # el mismo relevo para los dos huecos
+    assert bt.illegal == bt.rejected == {"p1": 1, "p2": 0} and bt.tr["p1"].turn == bt.tr["p2"].turn == 2
+    assert list(bt.pending()) == ["p1", "p2"]
+    bt.close()
+
+
+def test_only_ally_support_left_with_a_fainted_ally_is_legal(bridge):
+    """Con el compañero debilitado y sin relevos, un Pokémon que solo tiene Refuerzo puede elegirlo: pasar no está permitido."""
+    lone = [("Incineroar", "", "blaze", "helpinghand"), *[(s, "", "", "memento") for s in ("Garchomp", "Rotom", "Amoonguss")]]
+    bt = start(bridge, lone, [(s, "", "", "calmmind") for s in ("Hatterene", "Snorlax", "Garchomp", "Rotom")])
+    for _ in range(12):
+        m = bt.pending()
+        acts = {s: random_action(x, np.random.default_rng(0)) for s, x in m.items()}
+        if "p1" in m and m["p1"]["kind"] == "move" and m["p1"]["b"][PASS]:
+            break
+        if "p1" in m and m["p1"]["kind"] == "move":
+            acts["p1"] = (mv(0, 3), mv(0, 1))                         # Refuerzo y Legado
+        bt.submit(acts)
+    assert np.flatnonzero(m["p1"]["a"]).tolist() == [mv(0, 3)] and to_choice(bt.tr["p1"], "move", (mv(0, 3), PASS)) == "move 1 -2, pass"
+    turn = bt.tr["p1"].turn
+    bt.submit({**acts, "p1": (mv(0, 3), PASS)})
+    assert bt.fallbacks == 0 and bt.tr["p1"].turn == turn + 1
+    bt.close()
+
+
+def test_silent_simulator_is_closed_instead_of_waiting_forever():
+    bridge = Bridge(timeout=1)
+    with pytest.raises(RuntimeError, match="no respondió"):
+        bridge.recv()                                                 # no se ha pedido nada: nunca contestará
+    bridge.close()
+    assert bridge.proc.poll() is not None                             # sin proceso huérfano
+    idle = Bridge(timeout=1)
+    time.sleep(1.6)                                                   # un agente lento no es un simulador bloqueado
+    idle.send(cmd="ping")
+    assert idle.recv()["ev"] == "pong"
+    idle.close()
 
 
 def test_commander_slot_only_passes(bridge):
@@ -280,6 +340,27 @@ def test_fake_out_only_on_first_action_after_switching_in(bridge):
     assert fresh(bt, "p1") == {"Amoonguss": 1, "Rotom": 0}
     assert bt.fallbacks == 0
     bt.close()
+
+
+def test_copilot_names_the_target_and_shares_only_what_it_saw():
+    """14: el texto dice a quién se ataca; la foto para la explicación lleva solo lo revelado del rival."""
+    from vgc_ai.serve.session import describe, snapshot
+    tr = Tracker("p1")
+    tr.feed(["|switch|p1a: Garchomp|Garchomp, L50|100/100", "|switch|p1b: Flutter|Flutter Mane, L50|100/100",
+             "|switch|p2a: Kingambit|Kingambit, L50|100/100", "|switch|p2b: Sneasler|Sneasler, L50|100/100",
+             "|-start|p1b: Flutter|protosynthesisspe", "|-weather|RainDance", "|-sidestart|p2: x|move: Tailwind"])
+    pokes = [{"details": d + ", L50"} for d in ("Garchomp", "Flutter Mane", "Incineroar", "Rillaboom")]
+    slot = {"moves": [{"move": "Dragon Claw"}, {"move": "Pollen Puff"}, {"move": "Protect"}]}
+    tr.request = {"side": {"pokemon": pokes}, "active": [{**slot, "canMegaEvo": True}, slot]}
+    assert describe(tr, "move", (2, 7)) == "Garchomp: Dragon Claw a Sneasler | Flutter Mane: Pollen Puff a su aliado Garchomp"
+    assert describe(tr, "move", (16 + 1, 8)) == "Garchomp: Dragon Claw a Kingambit y megaevoluciona | Flutter Mane: Protect"
+    assert describe(tr, "move", (32, 34)) == "Garchomp: cambiar a Incineroar | Flutter Mane: —"
+    seen = snapshot(tr)
+    assert seen["mine"]["active"] == ["Garchomp", "Flutter"] and seen["foes"]["conditions"] == ["tailwind"] and seen["weather"]
+    assert seen["mine"]["mons"]["Flutter"]["paradox"] == "protosynthesisspe"
+    assert seen["foes"]["mons"]["Kingambit"]["moves"] == [] and seen["foes"]["mons"]["Kingambit"]["item"] == ""
+    tr.feed(["|-end|p1b: Flutter|Protosynthesis"])
+    assert snapshot(tr)["mine"]["mons"]["Flutter"]["paradox"] == ""
 
 
 def test_boost_copy_swap_invert_and_positive_clear():

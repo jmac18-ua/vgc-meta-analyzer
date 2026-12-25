@@ -44,6 +44,11 @@ def mechanics(fmt: str) -> dict:
     return {"tera": True, "mega": False, "statPoints": False, "teamSize": 6, **rule(fmt).get("mechanics", {})}
 
 
+def model_format(fmt: str) -> str:
+    """Reglamento con el que se entrenó y exportó su red. `modelFormat` la toma prestada de un hermano (M-D usa la de M-C)."""
+    return rule(fmt).get("modelFormat", fmt)
+
+
 def require_build(fmt: str) -> None:
     """Construcción de equipos (pool, validación). Independiente de la IA neuronal."""
     r = rule(fmt)

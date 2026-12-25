@@ -89,7 +89,7 @@ test('registro: M-A habilitado para construir y practicar, M-C y M-D con su simu
   for (const id of ['gen9championsvgc2026regmc', 'gen9championsvgc2026regmd']) {
     assert.equal(rules.formats[id].sim, 'master-71f3f31');
     assert.equal(rules.formats[id].pending, undefined);
-    assert.equal(rules.formats[id].ai, id === 'gen9championsvgc2026regmc');
+    assert.equal(rules.formats[id].ai, true);
     assert.ok(rules.formats[id].rooms.length, 'la captura de A conserva sus salas');
   }
 });
@@ -191,7 +191,6 @@ test('partidas completas de M-A con megaevolución y de Reg. G con el mismo simu
   assert.ok(g.turns > 0);
   assert.equal(g.megas, 0, 'Reg. G no tiene megaevolución');
   assert.throws(() => play({teams: [regg[0][1], regg[1][1]], format: MA}), /incompatible con Champions Reg. M-A/);
-  assert.throws(() => play({teams: [ma[0][1], ma[1][1]], format: 'gen9championsvgc2026regmd'}), /no está disponible/);
 });
 
 function loadTs(file) {
@@ -226,8 +225,10 @@ test('API por reglamento: lista, colecciones y práctica de M-A sin cambiar las 
   assert.equal(byId[MA].practice, true);
   assert.equal(byId[MA].teams, 200);
   assert.equal(byId[MA].label, 'Champions Reg. M-A');
-  // 02c: M-D se edita con su simulador pero aún no tiene colección.
-  assert.equal(byId.gen9championsvgc2026regmd.practice, false);
+  // M-D: practicable solo si está su colección provisional, y siempre avisando de que lo es.
+  const hasMd = fs.existsSync(path.join(root, rules.formats.gen9championsvgc2026regmd.pool));
+  assert.equal(byId.gen9championsvgc2026regmd.practice, hasMd);
+  assert.match(byId.gen9championsvgc2026regmd.provisional, /provisionales/);
   assert.equal(byId.gen9championsvgc2026regmd.pending, undefined);
 
   const regg = (await call('/teams-local')).body;
@@ -236,8 +237,7 @@ test('API por reglamento: lista, colecciones y práctica de M-A sin cambiar las 
   assert.equal(ma.length, 200);
   assert.notDeepEqual(ma[0], regg[0]);
   assert.equal((await call('/teams-local?format=gen9ou')).status, 400);
-  assert.equal((await call('/teams-local?format=gen9championsvgc2026regmd')).status, 503);
-  assert.equal((await call('/practice', {index: 0, format: 'gen9championsvgc2026regmd'})).status, 400);
+  assert.equal((await call('/teams-local?format=gen9championsvgc2026regmd')).status, hasMd ? 200 : 503);
 
   const saved = await call('/own-teams', {name: 'Champions', format: MA, text: TEAM});
   assert.equal(saved.body.valid, true);

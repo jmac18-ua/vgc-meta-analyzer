@@ -110,7 +110,21 @@ test('el copiloto solo se ofrece en reglamentos con modelo', async () => {
   // Activarlo después tampoco: la partida sigue, sin copiloto y con el motivo.
   const t = await playAsync({copilot: true}, undefined, fake());
   assert.equal(t.copilot, null);
-  assert.match(t.error, /Reg\. G/);
+  assert.match(t.error, /no tiene red neuronal/);
+});
+
+test('cada reglamento con red arranca su propio copiloto', {skip: require('node:fs').existsSync(require('node:path').join(__dirname, '../../sim/vendor/pokemon-showdown-71f3f31')) ? false : 'falta el simulador de Champions'}, async () => {
+  const {playAsync} = require('../../sim/practice.cjs');
+  const MC = 'gen9championsvgc2026regmc', mc = require('../../data/pools/' + MC + '.json').teams, agents = [];
+  const Base = fake();
+  class Copilot extends Base { async start(format) { this.format = format; agents.push(this); return this.info; } }
+  for (const [format, teams] of [[MC, [mc[0][1], mc[1][1]]], [REGG, TEAMS], [REGG, TEAMS]]) {
+    const s = await playAsync({teams, format, copilot: true}, undefined, Copilot);
+    assert.equal(s.copilot.current.type, 'suggestion', format);
+  }
+  assert.deepEqual(agents.map(a => [a.format, Boolean(a.closed)]), [[MC, true], [REGG, false]], 'la revancha conserva el proceso');
+  await playAsync({copilot: false});
+  assert.ok(agents[1].closed);
 });
 
 test('explicación: daño por objetivo, riesgo de un cambio y supuestos separados', () => {

@@ -54,10 +54,10 @@ export default function Copilot({info,rqid,busy,onMark,onOff}:{info:CopilotInfo,
     {current?.type==='error' && <p role="alert" className="sd-note">Sin sugerencias en este turno: {current.reason} Se volverá a intentar con el registro completo.</p>}
     {current?.type==='rejected' && <p role="alert" className="sd-note">El simulador rechazó la acción anterior: {current.error}</p>}
     {current?.type==='suggestion' && <>
-      <ol className="vgc-options">{current.options.map((o,i)=><li key={o.choice}>
+      <ol className="vgc-options">{current.options.map(o=><li key={o.choice}>
         <div className="sd-tools"><span><strong>{o.text}</strong> · <span title="Probabilidad de que el modelo elija esta acción. No es la probabilidad de ganar.">el modelo la elegiría el {pct(o.prob)} de las veces</span></span>
           {o.selection && <button className="sd-link" disabled={busy} onClick={()=>onMark(o.selection!)}>Marcar en mi selección</button>}</div>
-        {o.explain && <details open={i===0}><summary>Por qué y con qué supuestos</summary><Why why={o.explain}/></details>}
+        {o.explain && <details><summary>Por qué y con qué supuestos</summary><Why why={o.explain}/></details>}
       </li>)}</ol>
       <p className="vgc-hint">Valoración de la posición según el modelo: {pct(current.value)}. Es una estimación sin calibrar, no una probabilidad de ganar.
         {' '}Sugerencia en {ms(current.latency_ms)}{info.runtime?' · '+info.runtime:''}{info.rss_mb!=null?' · '+String(info.rss_mb).replace('.',',')+' MB':''}.</p>

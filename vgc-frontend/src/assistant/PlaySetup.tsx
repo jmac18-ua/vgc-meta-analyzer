@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react'
 import PokemonSprite from '../PokemonSprite'
 
 // Preparar una partida: reglamento, rival y equipo propio o de la colección.
-type Format={id:string,label:string,practice:boolean,ai:boolean,teams:number}
+type Format={id:string,label:string,practice:boolean,ai:boolean,teams:number,provisional?:string}
 type Own={id:string,name:string,format:string,latest?:{version:number,valid:boolean,species:string[]}}
 type Option={key:string,name:string,species:string[],action:Record<string,unknown>}
 const packedSpecies=(packed:string)=>packed.split(']').map(p=>p.split('|')).map(p=>p[1]||p[0])
@@ -49,6 +49,7 @@ export default function PlaySetup({api,busy,onPlay,onTeams}:{api:string,busy:boo
     {chosen && <ul className="vgc-team">{chosen.species.map((n,i)=><li key={i}><PokemonSprite name={n}/>{n}</li>)}</ul>}
     <div className="vgc-actions"><button className="sd-button big" disabled={busy || !(chosen || local.length)} onClick={play}>{busy?'Preparando la partida…':'Jugar contra la IA'}</button>
       <button className="sd-link" onClick={onTeams}>Crear o editar equipos</button></div>
+    {info?.provisional && <p className="sd-note">{info.provisional}</p>}
     <p className="vgc-hint">La partida se cierra tras 10 minutos sin jugar. {agent==='neural'?'La red se comprueba antes de cargarla.':'La IA por reglas prioriza la potencia y los tipos.'}</p>
   </div>
 }

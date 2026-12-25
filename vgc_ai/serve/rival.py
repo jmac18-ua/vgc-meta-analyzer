@@ -27,7 +27,7 @@ from ..memory import rss_mb  # noqa: E402  (Linux, macOS y Windows)
 def model_dir(fmt: str, override: str | None = None):
     from .. import config
     name = config.rule(fmt).get("practiceModel", "run2-v252")
-    path = override or os.environ.get("VGC_RIVAL_MODEL") or f"models/{fmt}/{name}"
+    path = override or os.environ.get("VGC_RIVAL_MODEL") or f"models/{config.model_format(fmt)}/{name}"
     p = config.ROOT / path if not os.path.isabs(path) else path
     return p
 
@@ -98,6 +98,7 @@ class Copilot:
         self.session = Session(self.policy, side or old.tr.me, sampler=None, k=old.k)
 
     def feed(self, lines: list[str]) -> dict:
+        from .session import snapshot
         t0 = time.perf_counter()
         s = self.session
         out = s.feed(lines)
@@ -109,6 +110,8 @@ class Copilot:
             if problem:
                 out = {"type": "unreliable", "reason": problem, "turn": s.tr.turn, "rqid": req.get("rqid"),
                        **({"error": out["error"]} if out["type"] == "rejected" else {})}
+            else:
+                out["state"] = snapshot(s.tr)
         out["latency_ms"] = round((time.perf_counter() - t0) * 1000, 2)
         out["rss_mb"] = rss_mb()
         out["rejected_total"] = s.rejected

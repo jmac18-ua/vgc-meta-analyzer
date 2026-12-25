@@ -23,23 +23,23 @@ from pathlib import Path
 import numpy as np
 
 from .. import config
-from .teach_trial import merge, pair_scores
+from .teach_trial import illegal, merge, pair_scores
 
 RULE = {"variante": "la de mayor media de victorias contra el heurístico en las parejas de selección, juntando sus semillas",
         "red": "dentro de la variante, la de mejor validación (media de NLL simulada y real), no la que más gana",
         "mejora_heuristico": "confirmación: la diferencia por parejas frente a la red anterior contra el heurístico tiene límite inferior > 0",
         "no_retrocede": "confirmación: gana al menos el 50 % a la red anterior, con límite inferior >= 45 %",
         "datos_reales": "la NLL en decisiones reales de validación no empeora más de 0,02 frente a la red anterior",
-        "legalidad": "ninguna jugada rechazada"}
+        "legalidad": "ninguna jugada que la petición ya prohibiera. No cuentan los rechazos por información oculta, como Sellar"}
 SELECT, CONFIRM = 20261226, 20261227                 # sorteos de 32c. Cada ensayo nuevo debe usar otros
 
 
-def play(folder: str, x: str, rival: str, schedule: int, pairs: int, seeds: list[int]) -> dict:
+def play(folder: str, x: str, rival: str, schedule: int, pairs: int, seeds: list[int], exclude: tuple = ()) -> dict:
     """Un cruce, guardado en disco para poder continuar. Cada jugada depende de la semilla, no del proceso que la calcula."""
     from ..agents import suite
     saved = Path(folder) / f"{schedule}-{x}-{rival}.json"
     if not saved.exists():
-        text = json.dumps(suite.run(x, [rival], pairs, seeds, schedule_seed=schedule), ensure_ascii=False)
+        text = json.dumps(suite.run(x, [rival], pairs, seeds, schedule_seed=schedule, exclude=exclude), ensure_ascii=False)
         tmp = saved.with_suffix(".tmp")
         tmp.write_text(text, encoding="utf8")
         tmp.replace(saved)
@@ -79,7 +79,7 @@ def decide(new: dict, old: dict, direct: dict, nll: tuple[float, float]) -> dict
     checks = {"mejora_heuristico": gain["ic95"][0] > 0,
               "no_retrocede": direct["winrate"] >= .5 and direct["ci95_pair_bootstrap"][0] >= .45,
               "datos_reales": nll[0] - nll[1] <= .02,
-              "legalidad": new["rejected"]["a"] + direct["rejected"]["a"] == 0}
+              "legalidad": illegal(new) + illegal(direct) == 0}
     return {"adoptar": all(checks.values()), "comprobaciones": checks, "mejora_frente_a_anterior": gain}
 
 
@@ -160,7 +160,7 @@ def main():
     decision = decide(new, before, direct, tuple(r["final"]["reales"]["nll_por_accion"] for r in (reports[run], parent)))
     from ..agents.suite import load_eval_pool, pairs as draw
     decision["mejora_frente_a_anterior"]["ic95_por_equipos"] = by_teams(new, before, draw(len(load_eval_pool(config.DEFAULT_FORMAT)[0]), a.confirm_pairs, seed=confirm))
-    brief = lambda m: {k: m[k] for k in ("games", "winrate", "ci95_pair_bootstrap", "by_a_archetype", "rejected")}
+    brief = lambda m: {k: m[k] for k in ("games", "winrate", "ci95_pair_bootstrap", "by_a_archetype", "rejected", "illegal") if k in m}
     report = {**protocol, "fecha": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "variante": arm, "red": run, "decision": decision,
               "seleccion": {**{k: brief(m) for k, m in selected.items()}, "anterior": brief(previous)},
               "referencia": brief(merge([first[x] for x in a.reference])) if a.reference else None,

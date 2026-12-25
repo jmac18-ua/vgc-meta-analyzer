@@ -103,7 +103,7 @@
 .vgc-game,.vgc-main,.vgc-aside{display:flex;flex-direction:column;gap:18px;min-width:0}
 .vgc-game{padding-top:22px}
 .vgc-game h2{font-size:30px}
-.vgc-layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:22px;align-items:start}
+.vgc-layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
 .vgc-arena{position:relative;border-radius:22px;overflow:hidden;padding:18px 14px;display:grid;gap:14px;color:#14262b}
 .vgc-arena>svg{position:absolute;inset:0;width:100%;height:100%}
 .vgc-conditions{position:relative;justify-self:center;padding:4px 14px;border-radius:12px;background:#14262b;color:#fff;font-size:14px;font-weight:700}
@@ -171,6 +171,59 @@
 .vgc-foeteam :is(.fainted,.out) .sd-sprite{filter:grayscale(1);opacity:.5}
 .vgc-foeteam :is(.fainted,.out) strong{text-decoration:line-through}
 .vgc-bench.six{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+/* Todo el turno en una pantalla: campo y acciones a la izquierda, lo ocurrido y el rival a la derecha. */
+.sd:has(.fight){box-sizing:border-box;padding-bottom:12px}
+.vgc-game.fight{padding-top:12px}
+.vgc-game.fight :is(.vgc-main,.vgc-aside){gap:12px}
+.vgc-game.fight h2{font-size:26px}
+.sd .fight .vgc-title button{min-height:40px}
+.fight .vgc-title .vgc-badge{padding:6px 12px;font-size:14px}
+/* Con dos Pokémon ya se ve cuál toca. La pregunta queda para lectores de pantalla y para el foco. */
+.vgc-ask.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.sd .fight .vgc-ask{margin:0;outline-offset:4px}
+.vgc-recap{display:none}
+.vgc-aim{display:flex;flex-wrap:wrap;gap:8px;width:100%}
+.vgc-aim .vgc-targets{flex:1 1 300px;width:auto}
+.vgc-acts.keyed{gap:10px}
+.keyed button{position:relative}
+.sd kbd{display:none;padding:0 6px;border-radius:6px;background:#14262b;color:#fff;font:700 12px/20px ui-monospace,Consolas,monospace}
+@media(hover:hover) and (pointer:fine){.keyed kbd{display:inline-block;margin-left:8px}.keyed .vgc-moves kbd{float:right;background:#00000059}}
+.fight .vgc-panel{padding:14px 16px;gap:8px;border-radius:18px}
+.fight .vgc-foeteam{display:grid;grid-template-columns:1fr}
+.fight .vgc-foeteam ul{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px}
+.fight .vgc-foeteam .sd-sprite{width:38px;height:38px;margin:0}
+.vgc-help details{margin-top:8px}
+.vgc-help .vgc-check{margin:8px 0 0}
+.fight .vgc-bench{grid-template-columns:repeat(2,minmax(0,1fr))}
+.fight .vgc-bench .sd-sprite{width:38px;height:38px;margin:0}
+.fight .vgc-bench li{font-size:14px}
+.sd .fight .vgc-aside>.vgc-second{align-self:start}
+@media(min-width:901px){
+  .fight .vgc-arena{padding:10px 14px;gap:4px}
+  /* Con el copiloto activado, el lateral se desplaza por dentro y el turno sigue entero en pantalla. */
+  .fight .vgc-aside:has(.vgc-copilot){max-height:calc(100vh - 92px);overflow:auto;scrollbar-width:thin}
+  .fight .vgc-aside:has(.vgc-copilot)>*{flex:none}
+  .sd .sd-work .fight .vgc-aside:has(.vgc-copilot) ol.vgc-log{max-height:150px}
+  .fight .vgc-copilot{margin:0}
+  .fight .vgc-mon{flex-direction:row;justify-content:center;gap:6px}
+  .fight .vgc-mon.own{flex-direction:row}
+  .fight .vgc-mon.own .vgc-plate{order:2}
+  .sd .fight .vgc-mon .vgc-stand{height:102px}
+  .sd .fight .vgc-mon .sd-sprite{width:100px;height:100px}
+  .sd .sd-work .fight ol.vgc-log{max-height:230px}
+}
+@media(min-width:901px) and (max-height:880px){
+  .sd .fight .vgc-mon .vgc-stand{height:84px}
+  .sd .fight .vgc-mon .sd-sprite{width:80px;height:80px}
+  .vgc-game.fight{padding-top:8px}
+  .vgc-game.fight :is(.vgc-main,.vgc-aside),.vgc-acts.keyed{gap:8px}
+  .sd .fight .vgc-slots button{min-height:48px;padding:3px 12px}
+  .sd .fight .vgc-moves button{min-height:58px;padding:5px 12px}
+  .sd .fight :is(.vgc-targets,.vgc-switches) button,.sd .fight .vgc-mod{min-height:40px}
+  .sd .fight .vgc-go .sd-button{min-height:48px}
+  .sd .sd-work .fight ol.vgc-log{max-height:120px}
+  .sd:has(.fight){padding-bottom:0}
+}
 /* Enseñar */
 .vgc-summary{margin-top:18px}
 .sd .vgc-teach ul.vgc-goals{list-style:none;margin:0;padding:0;display:grid;gap:12px}
@@ -238,7 +291,39 @@
 .sd .vgc-chat .vgc-turn.user{background:#75ecd4;color:#14262b}
 .sd .vgc-chat .vgc-chip{min-height:40px;border-color:var(--line)}
 .sd .vgc-chat .vgc-chip.on{background:var(--brand);border-color:var(--brand)}
+/* Copiloto en partidas reales */
+.vgc-live>*+*,.vgc-live-room+.vgc-live-room{margin-top:20px}
+.vgc-live :is(h4,p,ul,ol){margin:0}
+.vgc-live h4{font-size:16px;font-weight:800;display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px}
+.vgc-live small{font-size:14px;font-weight:500;color:var(--mut)}
+.vgc-live :is(.vgc-play,.vgc-facts ul){list-style:none;padding:0;display:grid;gap:10px}
+.vgc-live :is(.vgc-play,.vgc-facts) li>span{display:block;font-size:15px}
+.vgc-pick{padding:16px;border-radius:16px;background:var(--brand);color:#fff;display:grid;gap:12px}
+.vgc-pick .vgc-play{font-size:18px}
+.vgc-pick h4 small{color:#d6eeee}
+.vgc-pick .ko{font-weight:800;color:#ffd970}
+.vgc-pick .risk{font-weight:700;color:#ffc9b8}
+.vgc-more>div{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.vgc-facts{display:grid;gap:8px}
+.vgc-facts .risk,.vgc-more .risk{font-weight:700;color:var(--warmink)}
+.vgc-facts .speeds{gap:4px}
+.vgc-facts .speeds .me{font-weight:700}
+.vgc-consent{display:grid;gap:12px;justify-items:start}
+.sd .vgc-live .vgc-panel ol.vgc-steps{padding-left:22px;list-style:decimal;display:grid;gap:12px}
+.vgc-steps strong{display:block}
+.vgc-live a{color:var(--link)}
+.sd .vgc-live .vgc-panel ol.vgc-review-steps{padding-left:22px;list-style:decimal;display:grid;gap:12px}
+.vgc-review-steps span{display:block;font-size:15px}
+.vgc-rules p{margin-top:12px}
+.sd-mini .sd-wrap{padding:14px}
+.sd-mini .vgc-page h1{font-size:24px}
 @media(max-width:900px){.vgc-layout,.sd .vgc-teach .vgc-teach-body{grid-template-columns:minmax(0,1fr)}.sd .vgc-teach nav ol{max-height:230px}}
+@media(max-width:900px){
+  .vgc-recap{display:block}
+  .vgc-recap .vgc-log{margin-top:8px}
+  .fight .vgc-story{order:1}
+  .fight .vgc-go{position:sticky;bottom:0;z-index:2;padding:8px 0;background:var(--bg)}
+}
 @media(max-width:560px){
   .vgc-foeteam ul{grid-template-columns:repeat(2,minmax(0,1fr))}
   .vgc-foeteam{grid-template-columns:1fr}
@@ -252,5 +337,33 @@
   .sd .vgc-moves button{padding:7px 10px}.vgc-moves strong{font-size:16px}
   .vgc-hero .vgc-robot{width:170px}
   .vgc-title>.vgc-robot{width:64px}
+}
+/* En el móvil, durante el combate, la cabecera ocupa una línea y el campo se compacta. */
+@media(max-width:560px){
+  .sd:has(.fight) header{padding:4px 0}
+  .sd:has(.fight) .sd-top{flex-wrap:nowrap;gap:4px}
+  .sd:has(.fight) :is(.sd-theme,.sd-brand){display:none}
+  .vgc-game.fight{padding-top:6px}
+  .vgc-game.fight :is(.vgc-main,.vgc-aside),.vgc-acts.keyed{gap:8px}
+  .vgc-game.fight h2{font-size:22px}
+  .fight .vgc-title{flex-wrap:nowrap;gap:8px}
+  .sd .fight .vgc-title .vgc-actions{flex-wrap:nowrap;gap:10px}
+  .fight .vgc-title .vgc-badge,.fight .vgc-mark span,.fight .vgc-targets>span{display:none}
+  .sd .fight .vgc-mark{padding:4px 12px;font-size:15px}
+  .fight .vgc-arena{padding:8px;gap:0}
+  .sd .fight .vgc-mon .vgc-stand{height:66px}
+  .sd .fight .vgc-mon .sd-sprite{width:70px;height:70px}
+  .fight .vgc-stand::before{width:90px;height:18px}
+  .fight .vgc-mon{gap:0}
+  .fight .vgc-plate{padding:4px 9px}
+  .fight .vgc-hp,.fight .vgc-hp i{height:7px}
+  .sd .fight .vgc-slots button{min-height:48px;padding:4px 10px}
+  .sd .fight .vgc-targets{gap:6px}
+  .sd .fight .vgc-targets button{flex:1 1 90px;padding:4px 6px;font-size:14px}
+  .sd .fight .vgc-moves button{min-height:60px;padding:5px 9px}
+  .fight .vgc-moves span{font-size:13px;line-height:1.2}
+  .sd .fight .vgc-switches button{padding:3px 8px;font-size:14px}
+  .fight .vgc-switches>span{display:none}
+  .fight .vgc-go{padding:6px 0}
 }
 @media(prefers-reduced-motion:reduce){.vgc-hp i{transition:none}}

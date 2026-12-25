@@ -54,7 +54,7 @@ from ..memory import peak_mb, rss_mb  # noqa: E402,F401  (Linux, macOS y Windows
 
 
 def model_path(name: str, fmt: str) -> Path | None:
-    for p in (Path(name), config.ROOT / "models" / fmt / name):
+    for p in (Path(name), config.ROOT / "models" / config.model_format(fmt) / name):
         if (p / "manifest.json").is_file():
             return p
     return None
@@ -86,7 +86,7 @@ class AgentSpec:
             if path.parent.parent != root or path.parent.name != name:
                 raise ValueError("Identificador de piloto inválido")
             checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-            if checkpoint.get("format") != fmt:
+            if checkpoint.get("format") != config.model_format(fmt):
                 raise ValueError("El checkpoint pertenece a otro reglamento")
             torch.set_num_threads(2)
             net = load_net(checkpoint)
@@ -177,9 +177,11 @@ def load_eval_pool(fmt: str) -> tuple[list[tuple[str, str]], dict]:
     return teams, meta
 
 
-def pairs(n_teams: int, n_pairs: int, seed: int) -> list[tuple[int, int]]:
+def pairs(n_teams: int, n_pairs: int, seed: int, exclude: list[tuple[int, int]] | tuple = ()) -> list[tuple[int, int]]:
+    """`exclude`: (sorteo, parejas) ya jugados, cuyas parejas no se repiten."""
     rng = random.Random(seed)
-    all_pairs = [(i, j) for i in range(n_teams) for j in range(i + 1, n_teams)]
+    used = {p for old, n in exclude for p in pairs(n_teams, n, old)}
+    all_pairs = [(i, j) for i in range(n_teams) for j in range(i + 1, n_teams) if (i, j) not in used]
     return rng.sample(all_pairs, min(n_pairs, len(all_pairs)))
 
 
@@ -228,7 +230,7 @@ def play(bridge: Bridge, agents: dict, p1_team: str, p2_team: str, seed: list[in
             decisions[s] += 1
         bt.submit(acts)
     out = {"winner": bt.winner, "ended": bt.ended, "turns": bt.tr["p1"].turn, "lat": lat, "decisions": decisions,
-           "rejected": dict(bt.rejected)}
+           "rejected": dict(bt.rejected), "illegal": dict(bt.illegal)}
     bt.close()
     return out
 
@@ -253,7 +255,8 @@ def matchup(bridge, a: AgentSpec, b: AgentSpec, teams, schedule: list[tuple[int,
                 games.append({"seed": seed, "pair": k, "orientation": o, "a_side": a_side, "a_archetype": ta[0],
                               "b_archetype": tb[0], "score": score, "ended": r["ended"], "turns": r["turns"],
                               "a_decisions": r["decisions"][a_side], "b_decisions": r["decisions"][b_side],
-                              "a_rejected": r["rejected"][a_side], "b_rejected": r["rejected"][b_side]})
+                              "a_rejected": r["rejected"][a_side], "b_rejected": r["rejected"][b_side],
+                              "a_illegal": r["illegal"][a_side], "b_illegal": r["illegal"][b_side]})
             per_pair.append(pair_score)
     n = len(games)
     score = sum(g["score"] for g in games)
@@ -275,6 +278,7 @@ def matchup(bridge, a: AgentSpec, b: AgentSpec, teams, schedule: list[tuple[int,
             "by_a_archetype": by("a_archetype"), "by_a_side": by("a_side"),
             "rejected": {"a": rejected_a, "b": rejected_b, "a_per_100_decisions": round(100 * rejected_a / max(1, dec_a), 3),
                          "b_per_100_decisions": round(100 * rejected_b / max(1, dec_b), 3)},
+            "illegal": {side: sum(g[f"{side}_illegal"] for g in games) for side in ("a", "b")},     # la petición ya las prohibía
             "latency": {"a": lat_summary(lat_a), "b": lat_summary(lat_b)},
             "avg_turns": round(float(np.mean([g["turns"] for g in games])), 2), "seconds": round(time.perf_counter() - t0, 1),
             "games_detail": games}
@@ -338,11 +342,12 @@ def markdown(report: dict) -> str:
 
 
 def run(a: str, bs: list[str], n_pairs: int, seeds: list[int], fmt: str | None = None, label: str | None = None,
-        out_dir: Path | None = None, mcts_iterations: int = MCTS_ITERATIONS, schedule_seed: int = EVAL_SEED) -> dict:
+        out_dir: Path | None = None, mcts_iterations: int = MCTS_ITERATIONS, schedule_seed: int = EVAL_SEED,
+        exclude: list[tuple[int, int]] | tuple = ()) -> dict:
     fmt = fmt or config.DEFAULT_FORMAT
     config.require_sim(fmt)
     teams, data = load_eval_pool(fmt)
-    schedule = pairs(len(teams), n_pairs, seed=schedule_seed)
+    schedule = pairs(len(teams), n_pairs, seed=schedule_seed, exclude=exclude)
     t0 = time.perf_counter()
     specs = {name: AgentSpec(name, fmt, mcts_iterations) for name in dict.fromkeys([a, *bs])}
     bridge = Bridge()
@@ -351,7 +356,7 @@ def run(a: str, bs: list[str], n_pairs: int, seeds: list[int], fmt: str | None =
     finally:
         bridge.close()
     report = {"label": label or f"{a} frente a {', '.join(bs)}", "format": fmt, "format_label": config.rule(fmt).get("label", fmt),
-              "date": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "command": sys.argv, "seeds": seeds, "pairs": len(schedule), "schedule_seed": schedule_seed,
+              "date": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "command": sys.argv, "seeds": seeds, "pairs": len(schedule), "schedule_seed": schedule_seed, "exclude": [list(x) for x in exclude],
               "games_per_pair": len(ORIENTATIONS), "data": data, "code": code_fingerprint(),
               "agents": [s.info for s in specs.values()], "matchups": results,
               "memory": {"peak_rss_mb": peak_mb(), "rss_mb": rss_mb()}, "seconds": round(time.perf_counter() - t0, 1)}

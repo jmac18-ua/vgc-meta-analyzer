@@ -8,7 +8,20 @@ from ..sim.obs import encode
 from ..sim.tracker import Tracker
 from .policy import OnnxPolicy
 
-TARGET_TXT = {0: "", 1: " → rival A", 2: " → rival B", 3: " → aliado"}
+
+def snapshot(tr: Tracker) -> dict:
+    """Lo que se sabe del combate para explicar una sugerencia (sim/briefing.cjs). Del rival, solo lo revelado."""
+    def side(s):
+        return {"active": list(tr.active[s]), "conditions": sorted(tr.side_cond[s]),
+                "mons": {n: {"species": m.species, "level": m.level, "hp": m.hp, "status": m.status, "types": list(m.types),
+                             "boosts": {k: v for k, v in m.boosts.items() if v}, "tera": m.tera_type if m.terastallized else "",
+                             "paradox": m.paradox, "item": m.item, "ability": m.ability, "moves": list(m.moves)} for n, m in tr.mons[s].items()}}
+    return {"weather": tr.weather, "terrain": tr.terrain, "trick_room": tr.trick_room, "mine": side(tr.me), "foes": side(tr.opp)}
+
+
+def _target(tr: Tracker, slot: int, t: int) -> str:
+    name = tr.active[tr.me][1 - slot] if t == 3 else tr.active[tr.opp][t - 1] if t else None
+    return "" if not t else f" a su aliado {name or ''}".rstrip() if t == 3 else f" a {name or 'un hueco vacío'}"
 
 
 def describe(tr: Tracker, kind: str, action) -> str:
@@ -25,11 +38,13 @@ def describe(tr: Tracker, kind: str, action) -> str:
         elif a in (32, 33):
             parts.append(f"{who}: cambiar a {pokes[2 + a - 32]['details'].split(',')[0]}")
         else:
-            tera = a >= 16
-            m, t = divmod(a - 16 if tera else a, 4)
-            mv = ((req.get("active") or [{}, {}])[slot] or {}).get("moves", [])
+            special = a >= 16
+            m, t = divmod(a - 16 if special else a, 4)
+            act = (req.get("active") or [{}, {}])[slot] or {}
+            mv = act.get("moves", [])
             name = mv[m]["move"] if m < len(mv) else f"mov{m + 1}"
-            parts.append(f"{who}: {name}{TARGET_TXT[t]}{' + Tera' if tera else ''}")
+            extra = (" y megaevoluciona" if act.get("canMegaEvo") else " y teracristaliza") if special else ""
+            parts.append(f"{who}: {name}{_target(tr, slot, t)}{extra}")
     return " | ".join(parts)
 
 

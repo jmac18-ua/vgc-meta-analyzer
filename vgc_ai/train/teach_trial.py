@@ -31,7 +31,12 @@ RULE = {"mejora_heuristico": "la diferencia por parejas frente a la red anterior
         "atribuible": "la red enseñada no queda por debajo del control contra el heurístico",
         "no_retrocede": "gana al menos el 50 % a la red anterior, con límite inferior >= 45 %",
         "datos_reales": "la NLL en decisiones reales reservadas no empeora más de 0,02 frente al control",
-        "legalidad": "ninguna jugada rechazada"}
+        "legalidad": "ninguna jugada que la petición ya prohibiera. No cuentan los rechazos por información oculta, como Sellar"}
+
+
+def illegal(match: dict, side: str = "a") -> int:
+    """Jugadas que la petición ya prohibía. Los cruces anteriores a 32e no las separaban: ahí cuenta cualquier rechazo."""
+    return match.get("illegal", match["rejected"])[side]
 
 
 def pair_scores(match: dict) -> np.ndarray:
@@ -47,7 +52,8 @@ def merge(matches: list[dict]) -> dict:
     from ..agents.suite import cluster_bootstrap
     games = [g for m in matches for g in m["games_detail"]]
     out = {"pairs": matches[0]["pairs"], "games": len(games), "games_detail": games, "winrate": round(float(np.mean([g["score"] for g in games])), 4),
-           "rejected": {side: sum(m["rejected"][side] for m in matches) for side in ("a", "b")}}
+           "rejected": {side: sum(m["rejected"][side] for m in matches) for side in ("a", "b")},
+           "illegal": {side: sum(illegal(m, side) for m in matches) for side in ("a", "b")}}
     low, high = cluster_bootstrap(pair_scores(out).tolist())
     styles = sorted({g.get("a_archetype", "") for g in games})
     return dict(out, ci95_pair_bootstrap=[round(low, 4), round(high, 4)],
@@ -62,14 +68,15 @@ def decide(vs_heuristic: dict, vs_parent: dict, nll: dict, rehearsal: bool = Fal
     low, high = cluster_bootstrap(gain.tolist())
     elow, ehigh = cluster_bootstrap(extra.tolist())
     rejected = vs_parent["rejected"]["a"] + vs_heuristic["taught"]["rejected"]["a"]
+    forbidden = illegal(vs_parent) + illegal(vs_heuristic["taught"])
     checks = {"mejora_heuristico": low > 0, "atribuible": float(extra.mean()) >= 0,
               "no_retrocede": vs_parent["winrate"] >= .5 and vs_parent["ci95_pair_bootstrap"][0] >= .45,
-              "datos_reales": nll["taught"] - nll["control"] <= .02, "legalidad": rejected == 0}
+              "datos_reales": nll["taught"] - nll["control"] <= .02, "legalidad": forbidden == 0}
     return {"adoptar": all(checks.values()) and not rehearsal, "ensayo": rehearsal, "comprobaciones": checks,
             "mejora_frente_a_anterior": {"media": round(float(gain.mean()), 4), "ic95": [round(low, 4), round(high, 4)]},
             "mejora_frente_a_control": {"media": round(float(extra.mean()), 4), "ic95": [round(elow, 4), round(ehigh, 4)]},
             "contra_anterior": {"victorias": vs_parent["winrate"], "ic95": vs_parent["ci95_pair_bootstrap"]},
-            "rechazadas": rejected}
+            "rechazadas": rejected, "ilegales": forbidden}
 
 
 def enough(sets: dict) -> list[str]:
