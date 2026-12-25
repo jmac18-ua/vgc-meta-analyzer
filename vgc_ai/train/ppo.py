@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from ..dist.serde import Trajectory, loads
+from ..memory import peak_mb
 from ..sim.actions import N_ACT
 from .elo import Elo
 from ..serve.compat import fingerprint
@@ -198,7 +199,9 @@ class Learner:
                "entropy": float(np.mean(m["ent"])), "approx_kl": float(np.mean(m["kl"])), "clipfrac": float(np.mean(m["clipfrac"])),
                "explained_var": ev, "winrate_vs_heuristic": float(np.mean(hw)) if hw else None, "n_heur_games": len(hw),
                "mean_return": float(np.mean([t.rew.sum() for t in trajs])), "elo": elo_now, "by_archetype": by_arch,
-               "tera_by_turn": tera_by_turn, "ts": time.time()}
+               "tera_by_turn": tera_by_turn, "ts": time.time(), "trajectories": len(trajs),
+               **{k: sum(int(t.meta.get(k, 0)) for t in trajs) for k in ("illegal", "rejected", "truncated")},
+               "worker_rss_mb": max(t.meta.get("rss_mb", 0) for t in trajs), "learner_peak_mb": peak_mb()}
         if self.telemetry:
             self.telemetry.learner_update(out, self.bus.lag(), by_arch, tera_by_turn)
         if self.log_path:

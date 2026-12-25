@@ -1,6 +1,7 @@
 """Worker de self-play: simula partidas con la política vigente y publica trayectorias al bus."""
 from __future__ import annotations
 from ..data.validation import read_pool
+from ..memory import rss_mb
 import logging
 import time
 
@@ -146,7 +147,8 @@ class SelfPlayWorker:
         res = {"winner": bt.winner, "turns": bt.tr["p1"].turn, "mode": spec["mode"], "truncated": truncated}
         for s, r in rec.items():
             meta = {"version": self.version, "worker": self.id, "mode": spec["mode"], "opp": spec["opp"] if spec["mode"] != "heur" else -1,
-                    "won": 1.0 if bt.winner == s else 0.0 if bt.winner else 0.5, "truncated": truncated, "turns": res["turns"], "arch": arch.get(s, "")}
+                    "won": 1.0 if bt.winner == s else 0.0 if bt.winner else 0.5, "truncated": truncated, "turns": res["turns"], "arch": arch.get(s, ""),
+                    "illegal": bt.illegal[s], "rejected": bt.rejected[s], "rss_mb": rss_mb()}
             traj = r.finish(meta)
             if traj is not None:
                 if self.bus.publish(dumps(traj)):

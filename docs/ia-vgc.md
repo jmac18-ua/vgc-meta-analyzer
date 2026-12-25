@@ -183,6 +183,17 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 
 ## Registro de cambios
 
+### 25/12/2026 · Tarea 37 · Preparar el autojuego en M-C
+
+- **Motivo** — La imitación no puede superar a quien imita. En Reg. G, el autojuego llevó la red del 36 % a cerca del 60 % contra la IA por reglas. En M-C no se había probado.
+- **Regla de adopción, escrita antes de entrenar y de evaluar** — Está en [selfplay_trial.py](../vgc_ai/train/selfplay_trial.py) y necesita la revisión de Astra.
+  - **Candidatas:** solo versiones fijadas antes de entrenar, con una NLL real de validación de 1,642 como máximo. Es la de la red de la aplicación, 1,622, más el margen de 0,02 de los ensayos anteriores.
+  - **Elección:** la que más gana a la IA por reglas en 60 parejas, sorteo 20261231.
+  - **Confirmación:** otras 240 parejas, sorteo 20270101, con las semillas 7 y 19. Son 1.920 partidas por cruce.
+  - **Se adopta si se cumple todo:** la mejora frente a la red de partida contra la IA por reglas tiene límite inferior mayor que 0, le gana al menos el 50 % con límite inferior del 45 %, cumple el límite de NLL real y no hace ninguna jugada que la petición prohibiera.
+  - **Hito, aparte de la adopción:** más del 50 % contra la IA por reglas, con el intervalo por encima de esa cifra.
+  - **No deciden:** MCTS, en 60 parejas, y el intervalo que remuestrea equipos.
+
 ### 25/12/2026 · Tareas 13, 14 y 02c · Copiloto explicado y Reg. M-D provisional
 
 - **Motivo** — El copiloto daba órdenes sin razones y solo en Reg. G. M-D es el reglamento actual y no se podía practicar porque aún no hay estadísticas con las que crear equipos.

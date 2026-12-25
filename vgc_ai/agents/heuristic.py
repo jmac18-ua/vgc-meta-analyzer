@@ -74,8 +74,9 @@ def matchup(mon: Mon, foes: list[Mon], tr: Tracker, own: bool = True, fields: bo
 class HeuristicAgent(Agent):
     name = "heuristic"
 
-    def __init__(self, seed: int = 0, tera_turn: int = 2, fields: bool = True):
+    def __init__(self, seed: int = 0, tera_turn: int = 2, fields: bool = True, mega: bool = True):
         self.fields = fields          # False: IA anterior a la tarea 41, sin campos ni pantallas
+        self.mega = mega              # False: IA anterior a la 37, que nunca megaevolucionaba
         self.rng = np.random.default_rng(seed)
         self.tera_turn = tera_turn
 
@@ -168,6 +169,9 @@ class HeuristicAgent(Agent):
                         if mv["cat"] != "Status" and mv["type"] == cur.tera_type and tr.turn >= self.tera_turn and cur.hp > 0.5:
                             bonus = 0.18 + 0.1 * (mv["type"] in cur.types)
                         sc[TERA_LO + a] = s + bonus - 0.02
+                    # Champions: megaevoluciona en cuanto puede. El daño se calcula aún con la forma base.
+                    elif self.mega and act.get("canMegaEvo") and not tr.tera_used[tr.me]:
+                        sc[TERA_LO + a] = s + 0.02
         return out
 
     def _score_move(self, tr, cur, ad, mid, mv, t, foes, ally, danger, slot, committed):

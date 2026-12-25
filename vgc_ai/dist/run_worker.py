@@ -12,7 +12,7 @@ from .worker import SelfPlayWorker, worker_pool
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pool", default=os.environ.get("VGC_POOL", str(config.POOL_PATH)))
+    ap.add_argument("--pool", default=str(config.pool_path()))
     ap.add_argument("--worker-id", type=int, default=int(os.environ.get("WORKER_ID", os.environ.get("HOSTNAME", "0").split("-")[-1] if os.environ.get("HOSTNAME", "0").split("-")[-1].isdigit() else 0)))
     ap.add_argument("--bus", default="auto")
     ap.add_argument("--games", type=int, default=None)
