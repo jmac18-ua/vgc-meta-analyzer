@@ -10,6 +10,27 @@ Reparto del 25 de diciembre de 2026 para trabajar con tres modelos a la vez. El 
 
 **Por qué así.** Un error en la IA no se ve: una evaluación mal planteada da por buena una red peor. Ese trabajo va al modelo que ya conoce los ensayos anteriores. El motor y el copiloto cruzan varias capas y necesitan razonamiento alto, pero el simulador comprueba el resultado. Las pantallas tienen un cierre claro, tocan pocos archivos y se revisan a simple vista, así que encajan con un esfuerzo medio.
 
+## Carpeta de cada uno
+
+| Modelo | Carpeta | Rama | Puerto |
+|---|---|---|---:|
+| Opus | `C:\Users\xxlem\Desktop\ZERO\VGC-opus` | `opus` | 3055 |
+| Astra | `C:\Users\xxlem\Desktop\ZERO\VGC-astra` | `astra` | 3056 |
+| Hydrogen | `C:\Users\xxlem\Desktop\ZERO\VGC-hydrogen` | `hydrogen` | 3057 |
+
+La carpeta `VGC`, en la rama `consolidacion`, es la del jugador. Ahí se unen las entregas.
+
+Para compilar y abrir la aplicación desde la carpeta propia, con su puerto:
+
+```powershell
+$env:PORT = '3056'; npm run panel
+```
+
+- **Datos propios.** Cada carpeta tiene su copia de los equipos, el historial de partidas públicas y los modelos. No contiene las partidas ni los equipos guardados del jugador. Opus tiene además los puntos de control, las partidas simuladas y las bases de estadísticas.
+- **Dependencias compartidas.** `node_modules`, el simulador y los entornos de Python son enlaces a la carpeta `VGC`. No ejecutar `npm install`, `npm ci`, `pip install` ni `git clean`: afectarían a todas.
+- **Redes nuevas.** Los pesos no van en Git. Las redes que se adopten hay que copiarlas a `VGC` para que la aplicación y la copia de seguridad las incluyan.
+- **Al terminar.** No borrar una carpeta desde el Explorador ni con `git worktree remove` sin quitar antes sus enlaces, porque podría borrar las dependencias compartidas.
+
 ## Archivos de cada uno
 
 | Modelo | Puede modificar |
@@ -28,8 +49,8 @@ Reparto del 25 de diciembre de 2026 para trabajar con tres modelos a la vez. El 
 2. Trabajar en la carpeta y la rama propias. No cambiar de rama en la carpeta de otro ni tocar `consolidacion`.
 3. Commits en español, sin coautor. No subir nada ni unir ramas sin permiso del jugador.
 4. El equipo tiene 8 GB de memoria. Solo un proceso pesado a la vez: entrenamiento, simulación masiva o pruebas con red. Durante un entrenamiento, los demás solo editan y ejecutan pruebas ligeras.
-5. No parar el servidor del puerto 3000. Cada modelo usa el suyo: Opus 3055, Astra 3056 y Hydrogen 3057, siempre con copias de los datos.
-6. No escribir en `data/teaching.sqlite` ni en los equipos del jugador. No instalar ni descargar nada sin permiso.
+5. No parar el servidor del puerto 3000. Cada modelo usa el puerto de su carpeta.
+6. No leer ni escribir los datos de la carpeta `VGC`. No instalar ni descargar nada sin permiso.
 7. Quien hace una tarea no la da por buena. Astra revisa la regla de evaluación de Opus antes de entrenar. Opus revisa lo de Astra. Astra revisa lo de Hydrogen.
 8. Entregar con: qué cambia, pruebas ejecutadas con su resultado, lo que no se ha probado y archivos tocados.
 
