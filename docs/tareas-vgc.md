@@ -13,16 +13,16 @@ Revisión del 26 de diciembre de 2026. **La aplicación funciona de principio a 
 
 ## Próximos pasos
 
-Orden revisado el 25/12/2026. El detalle y el criterio de cierre de cada tarea están en P0, P1 y P2.
+Orden revisado el 26/12/2026. El detalle y el criterio de cierre de cada tarea están en P0, P1 y P2.
 
 | Orden | Tarea | Quién | Depende de | Qué se obtiene |
 |---:|---|---|---|---|
-| 1 | Decidir si la red de **32f** sustituye a la actual en la aplicación | Jugador | Nada. Cumple la regla: gana el 77,3 % a la actual y usa la mega siempre que puede. Falta exportarla y medirla en M-D | Mejor rival y copiloto en M-C y M-D |
-| 2 | **43** Información que falta en el campo | Astra | Nada | Turnos restantes, subidas y orden de velocidad a la vista |
+| 1 | Exportar la red de **32f** y ponerla en la aplicación | Opus | Permiso del jugador. Cumple la regla en M-C. En M-D, una medida previa de 400 partidas da un 40,5 % contra la IA por reglas, frente al 16,5 % de la actual | Mejor rival y copiloto en M-C y M-D |
+| 2 | Revisar la regla del autojuego y **46** Series | Astra | Nada | Permite empezar 37. Series BO3 con marcador |
 | 3 | **15** Probar el copiloto en Showdown | Astra y jugador | Una partida privada permitida | Copiloto validado con el cliente oficial |
 | 4 | **37** Autojuego en M-C | Opus | Preparado, partiendo de la red de 32f. Falta la revisión de la regla por Astra y el permiso del jugador | Intento de superar a la IA por reglas |
 | 5 | **38** Prueba final independiente | Opus | Red elegida en la decisión 1 o en 37 | Medida con partidas reales que ninguna red ha visto |
-| 6 | **47** Metajuego y **45** correcciones. **46** Series | Hydrogen. Astra la 46 | Nada | [Análisis de interfaz](analisis-interfaz.md) |
+| 6 | **45** Correcciones más rápidas | Hydrogen | Nada | [Análisis de interfaz](analisis-interfaz.md) |
 
 **En paralelo**
 
@@ -103,11 +103,11 @@ El constructor conversacional aplica reglas a equipos existentes. El copiloto fu
 Las tareas 42 a 47 salen del [análisis de interfaz](analisis-interfaz.md) del 25/12.
 
 - [x] **42. Combate en una sola pantalla**. 25/12. Campo y acciones a la izquierda, transcripción y equipo de la IA a la derecha. La transcripción se abre al principio de lo que acaba de pasar. Atajos de teclado, que se pueden desactivar, y sin el puesto vacío en los cambios obligados. Cuatro partidas completas y otras parciales en Reg. G, M-C y M-D, jugadas con el teclado: a 1280×900 el botón de confirmar queda como mucho a 867 px, y a 1280×720, a 718. En móvil (390×844) caben el campo y los ataques, con el botón de confirmar siempre visible, aunque los cambios pueden quedar debajo. Con el copiloto activado, el lateral se desplaza por dentro. **Límites.** No se ha probado en un teléfono real ni con lector de pantalla. La prueba automática de navegador está adaptada, pero no ejecutada en Windows.
-- [ ] **43. Información del campo**. Turnos restantes de clima, campo, Viento Afín y Espacio Raro, subidas y bajadas, orden de velocidad, PS y objeto propios, y descripción de cada movimiento. Lo que el jugador no pueda saber se marca como desconocido.
+- [x] **43. Información del campo**. 26/12. Hecha por Astra y revisada en una práctica de M-D a 1280×900 y 390 px, sin desplazamiento horizontal. Si la duración depende de un objeto oculto del rival, enseña las dos posibilidades. Las pruebas de `field.test.cjs` comparan lo mostrado con el simulador en Reg. G y M-C, y comprueban que los datos ocultos del rival no cambian la vista. Ninguna descripción de los movimientos de las cuatro colecciones queda en inglés. **Límites:** el orden es una estimación a igual prioridad y no cuenta objetos ni habilidades ocultos. Falta probarlo en un teléfono real. Planteamiento original: Turnos restantes de clima, campo, Viento Afín y Espacio Raro, subidas y bajadas, orden de velocidad, PS y objeto propios, y descripción de cada movimiento. Lo que el jugador no pueda saber se marca como desconocido.
 - [x] **44. Elegir equipo**. 25/12. Hecha por Hydrogen y revisada en 1280×900 y 390 px, sin desplazamiento horizontal: búsqueda, inicio de partida y equipo recordado tras recargar. **Límites:** con un equipo elegido, el botón de jugar puede quedar por debajo de la ventana. Falta probarlo en un teléfono real. Planteamiento original: Buscador por nombre o Pokémon con los seis iconos, último equipo recordado y equipos propios arriba. Explicar qué rival es más fuerte.
 - [ ] **45. Correcciones más rápidas**. Resaltar los turnos con KO o cambios bruscos y abrir en el primero, con los equipos y el daño desplegados.
 - [ ] **46. Series y resultados**. BO3, hoja abierta opcional, marcador y últimas partidas por reglamento y rival.
-- [ ] **47. Metajuego directo**. Datos antes que filtros y paneles, con la fecha de la última captura visible.
+- [x] **47. Metajuego directo**. 26/12. Hecha por Hydrogen y revisada a 1280×900 y 390 px: recuentos y tabla antes que los filtros, con la última captura junto al título. Planteamiento original: Datos antes que filtros y paneles, con la fecha de la última captura visible.
 - [ ] **40. Ejecutar las pruebas pendientes**. 24/12. La primera ejecución en GitHub falló en tres pruebas del copiloto porque el copiloto simulado podía proponer el mismo cambio en los dos puestos. Reproducida la CI en un clon limpio. Con los arreglos pasan Node, el panel y Python 3.10 en Linux, incluidas `test_api`, `test_dist.py` y las del servidor y el bot. El trabajo de pruebas ya pasa entero en GitHub (`fd1047b`), con 119 pruebas de Node, 95 de Python y el recorrido en navegador. Las cinco imágenes de Docker se construyen (`392eb31`), después de actualizar su `pip` e incluir `sim/showdown.cjs`. No se ha arrancado ninguna. Con permiso para instalar `httpx`, Playwright y el navegador de prueba, ejecutar `test_data.py::test_api` en Windows, la prueba de navegador adaptada al rediseño, `test_dist.py` en WSL y las tres del servidor privado. Al subir la rama (39), revisar también la CI, que nunca se ha ejecutado con estos cambios. Cierre: resultado de cada una registrado aquí y fallos corregidos.
 - [ ] **04b. Verificar la protección de memoria en vivo**. Las copias y restauración están probadas. Registrar pausa por debajo de 768 MiB y reanudación a 896 MiB durante una sesión conectada si se dan las condiciones. No forzar falta de memoria.
 - [ ] **04a. Caducidad en LocalStack**. Con un entorno temporal, comprobar eliminación efectiva de registros incompletos y conservación de partidas terminadas. Independiente del historial SQLite.

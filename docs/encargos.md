@@ -1,12 +1,12 @@
 # Encargos por modelo
 
-Reparto del 25 de diciembre de 2026 para trabajar con tres modelos a la vez. El [plan de trabajo](tareas-vgc.md) sigue siendo la única lista de tareas y contiene el criterio de cierre de cada una. Este archivo solo dice quién hace qué, en qué orden y sobre qué archivos.
+Reparto del 25 de diciembre de 2026, actualizado el 26, para trabajar con tres modelos a la vez. El [plan de trabajo](tareas-vgc.md) sigue siendo la única lista de tareas y contiene el criterio de cierre de cada una. Este archivo solo dice quién hace qué, en qué orden y sobre qué archivos.
 
 | Modelo | Tipo de trabajo | Ahora | Después |
 |---|---|---|---|
-| Opus 5.6 Alto | IA, entrenamiento, evaluación e integración | **32f** red base con la IA corregida, con permiso del jugador. La **37** está preparada | **37** entrenar, **38**, red propia de M-D (**02c**) y **34a** |
-| 6.3 Astra Alto | Motor de combate, API y copiloto | **43** información del campo | **13** y **15** con el jugador, y **46** series y resultados |
-| Gemini Hydrogen Medio | Pantallas concretas y pruebas | **47** metajuego. La **44** está unida | **45** correcciones, **40** pruebas y **25b** en enero |
+| Opus 5.6 Alto | IA, entrenamiento, evaluación e integración | Exportar la red de **32f**, con permiso del jugador. La **37** está preparada | **37** entrenar, **38**, red propia de M-D (**02c**) y **34a** |
+| 6.3 Astra Alto | Motor de combate, API y copiloto | Revisar la regla del autojuego y **46** series y resultados. La **43** está unida | **13** y **15** con el jugador |
+| Gemini Hydrogen Medio | Pantallas concretas y pruebas | **45** correcciones. La **44** y la **47** están unidas | **40** pruebas y **25b** en enero |
 
 **Por qué así.** Un error en la IA no se ve: una evaluación mal planteada da por buena una red peor. Ese trabajo va al modelo que ya conoce los ensayos anteriores. El motor y el copiloto cruzan varias capas y necesitan razonamiento alto, pero el simulador comprueba el resultado. Las pantallas tienen un cierre claro, tocan pocos archivos y se revisan a simple vista, así que encajan con un esfuerzo medio.
 
@@ -56,10 +56,11 @@ $env:PORT = '3056'; npm run panel
 
 ## Orden de unión
 
-1. **44** de Hydrogen y **43** de Astra, en cualquier orden.
-2. **47** y **45** de Hydrogen.
-3. **46** de Astra, que necesita la pantalla de **44** ya unida.
-4. **37** de Opus cuando termine. No depende de las anteriores.
+Unidas hasta el 26/12: **44**, **47**, **43** y **32f**.
+
+1. Red de **32f** en la aplicación, de Opus, y **45** de Hydrogen, en cualquier orden.
+2. **46** de Astra.
+3. **37** de Opus cuando termine. No depende de las anteriores.
 
 ## Encargo para Opus 5.6 Alto
 
