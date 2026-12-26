@@ -154,4 +154,4 @@ function estimates(game, options) {
   });
 }
 
-module.exports = {estimates, strike, prepare, blocked};
+module.exports = {estimates, strike, prepare, blocked, conceal};

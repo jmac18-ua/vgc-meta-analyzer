@@ -123,14 +123,21 @@
 .vgc-layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
 .vgc-arena{position:relative;border-radius:22px;overflow:hidden;padding:18px 14px;display:grid;gap:14px;color:#14262b}
 .vgc-arena>svg{position:absolute;inset:0;width:100%;height:100%}
-.vgc-conditions{position:relative;justify-self:center;padding:4px 14px;border-radius:12px;background:#14262b;color:#fff;font-size:14px;font-weight:700}
+.vgc-conditions{position:relative;justify-self:center;padding:3px 10px;border-radius:12px;background:#14262b;color:#fff;font-size:13px;font-weight:700;text-align:center;line-height:1.3}
 .vgc-side{position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;justify-items:center}
 .vgc-mon{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%}
 .vgc-mon.own{flex-direction:column-reverse}
-.vgc-plate{width:min(200px,100%);padding:7px 11px;border-radius:14px;background:#fff;font-size:15px}
+.vgc-plate{width:min(280px,100%);min-width:0;padding:6px 10px;border-radius:14px;background:#fff;font-size:15px}
 .vgc-plate>div:first-child{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 8px;line-height:1.3}
 .vgc-plate span{font-weight:800;white-space:nowrap}
 .vgc-plate small{font-size:13px;font-weight:700;color:#8f2a17}
+.vgc-stats,.vgc-boosts{display:flex;flex-wrap:wrap;gap:2px 6px;margin-top:3px;line-height:1.25;font-size:13px}
+.vgc-stats{justify-content:space-between}
+.vgc-stats .vgc-speed{color:#0b575d}
+.vgc-boosts{gap:3px}
+.vgc-boosts span{padding:0 4px;border-radius:5px}
+.vgc-boosts .up{background:#d6f6e5;color:#165932}
+.vgc-boosts .down{background:#ffe5de;color:#8f2a17}
 .vgc-hp{height:9px;margin-top:4px;border-radius:5px;background:#d5e0dd;overflow:hidden}
 .vgc-hp i{display:block;height:9px;background:#1b8a55;transition:width .4s}
 .vgc-hp i.mid{background:#b07500}
@@ -156,12 +163,14 @@
 .sd .vgc-targets button[aria-pressed=true]{border-color:var(--coral);background:var(--warm);color:var(--warmink)}
 .sd .vgc-targets button.ally[aria-pressed=true],.sd .vgc-switches button[aria-pressed=true],.sd .vgc-mod[aria-pressed=true]{border-color:var(--link);background:var(--on);color:var(--ink)}
 .vgc-switches .sd-sprite{width:34px;height:34px;background:none}
+.vgc-switches button small{display:block;font-size:13px;font-weight:650}
 .vgc-moves{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%}
 .sd .vgc-moves button{min-height:68px;padding:9px 14px;border:4px solid transparent;border-radius:17px;color:#fff;text-align:left;line-height:1.25;background-clip:border-box}
 .sd .vgc-moves button[aria-pressed=true]{border-color:var(--sun);box-shadow:0 0 0 2px var(--ink)}
 .vgc-moves strong{display:block;font-size:18px;font-weight:850}
 .vgc-moves span{font-size:14px;font-weight:650}
 .vgc-moves .vgc-dmg{display:block;margin-top:3px;font-weight:800}
+.vgc-move-detail{width:100%;padding:5px 12px;border-radius:10px;background:var(--panel);color:var(--ink);font-size:14px;line-height:1.3;white-space:pre-line}
 .vgc-did{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:9px;background:#14262b;color:#fff;font-size:13px;font-weight:700}
 .vgc-go .sd-button{width:100%;min-height:56px;font-size:18px}
 .sd .vgc-mark{min-height:48px;padding:6px 16px;border:2px solid var(--coral);border-radius:15px;background:var(--raise);color:var(--coral);font-weight:800}
@@ -216,10 +225,18 @@
 .fight .vgc-bench li{font-size:14px}
 .sd .fight .vgc-aside>.vgc-second{align-self:start}
 @media(min-width:901px){
-  .fight .vgc-arena{padding:10px 14px;gap:4px}
-  /* Con el copiloto activado, el lateral se desplaza por dentro y el turno sigue entero en pantalla. */
-  .fight .vgc-aside:has(.vgc-copilot){max-height:calc(100vh - 92px);overflow:auto;scrollbar-width:thin}
-  .fight .vgc-aside:has(.vgc-copilot)>*{flex:none}
+  .fight .vgc-arena{padding:6px 10px;gap:4px}
+  .fight .vgc-acts{gap:8px}
+  .sd .fight .vgc-switches button{display:flex;align-items:center;justify-content:center;flex:1 1 0;min-width:0;padding:3px 6px;font-size:14px;line-height:1.2}
+  .sd .fight .vgc-switches .sd-sprite{width:28px;height:28px;margin:0 4px 0 0}
+  .sd .fight .vgc-targets button{flex:1 1 0;padding:4px 6px;font-size:14px;line-height:1.2}
+  .sd .fight .vgc-mod{padding:4px 10px;font-size:14px}
+  .fight .vgc-moves strong{display:inline;margin-right:8px}
+  .fight .vgc-moves .vgc-dmg{margin-top:0}
+  .fight .vgc-move-detail{min-height:47px}
+  /* El lateral se desplaza por dentro si se abre la ayuda, la reserva o el copiloto. */
+  .fight .vgc-aside{max-height:calc(100vh - 92px);overflow:auto;scrollbar-width:thin}
+  .fight .vgc-aside>*{flex:none}
   .sd .sd-work .fight .vgc-aside:has(.vgc-copilot) ol.vgc-log{max-height:150px}
   .fight .vgc-copilot{margin:0}
   .fight .vgc-mon{flex-direction:row;justify-content:center;gap:6px}
@@ -229,13 +246,30 @@
   .sd .fight .vgc-mon .sd-sprite{width:100px;height:100px}
   .sd .sd-work .fight ol.vgc-log{max-height:230px}
 }
+@media(min-width:1180px) and (max-height:940px){
+  /* Compartir la última fila deja sitio para la descripción incluso con los cinco efectos activos. */
+  .fight .vgc-main:has(.vgc-switches){display:grid;grid-template-columns:minmax(0,1fr) 204px}
+  .fight .vgc-main:has(.vgc-switches) .vgc-acts{display:contents}
+  .fight .vgc-main>:not(.vgc-go),.fight .vgc-acts>:not(.vgc-switches){grid-column:1/-1}
+  .fight .vgc-switches>span{display:none}
+  .sd .fight .vgc-go .sd-button{height:100%;font-size:16px;padding:4px 10px;line-height:1.2}
+}
 @media(min-width:901px) and (max-height:880px){
-  .sd .fight .vgc-mon .vgc-stand{height:84px}
-  .sd .fight .vgc-mon .sd-sprite{width:80px;height:80px}
+  .sd .fight .vgc-mon .vgc-stand{height:70px}
+  .sd .fight .vgc-mon .sd-sprite{width:72px;height:72px}
+  .fight .vgc-plate{padding:4px 9px}
+  .fight .vgc-hp,.fight .vgc-hp i{height:6px}
+  .fight .vgc-arena{padding:4px 10px;gap:3px}
+  .fight .vgc-moves{gap:6px}
+  .fight .vgc-moves strong{font-size:16px}
+  .fight .vgc-moves span{font-size:13px}
+  .fight .vgc-move-detail{min-height:40px;padding:3px 10px;font-size:13px}
   .vgc-game.fight{padding-top:8px}
-  .vgc-game.fight :is(.vgc-main,.vgc-aside),.vgc-acts.keyed{gap:8px}
+  .vgc-game.fight :is(.vgc-main,.vgc-aside),.fight .vgc-acts{gap:6px}
   .sd .fight .vgc-slots button{min-height:48px;padding:3px 12px}
-  .sd .fight .vgc-moves button{min-height:58px;padding:5px 12px}
+  .fight .vgc-slots strong{font-size:15px}
+  .fight .vgc-slots span{font-size:13px}
+  .sd .fight .vgc-moves button{min-height:50px;padding:3px 9px;line-height:1.15}
   .sd .fight :is(.vgc-targets,.vgc-switches) button,.sd .fight .vgc-mod{min-height:40px}
   .sd .fight .vgc-go .sd-button{min-height:48px}
   .sd .sd-work .fight ol.vgc-log{max-height:120px}

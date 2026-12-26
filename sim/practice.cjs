@@ -3,7 +3,9 @@ const CANT = {flinch: 'retrocede', slp: 'dormido', par: 'paralizado', frz: 'cong
   'move: Disable': 'anulado', 'move: Imprison': 'sellado', 'ability: Truant': 'pereza'};
 const showdown = require('./showdown.cjs');           // simulador de cada reglamento (02c)
 const rules = require('../vgc_ai/resources/formats.json');
-const {estimates} = require('./estimate.cjs');
+const {estimates, conceal} = require('./estimate.cjs');
+const {speedRange} = require('./briefing.cjs');
+const {moveDescription} = require('./move-description.cjs');
 
 /** Rival tal como lo ve el jugador: nombre visible (Ilusión incluida), vida compartida en % y estado. */
 function foeView(p) {
@@ -152,6 +154,62 @@ const WEATHER = {raindance: 'Lluvia', primordialsea: 'Lluvia intensa', sunnyday:
   snowscape: 'Nieve', snow: 'Nieve', hail: 'Granizo', deltastream: 'Turbulencias', electricterrain: 'Campo eléctrico', grassyterrain: 'Campo de hierba',
   mistyterrain: 'Campo de niebla', psychicterrain: 'Campo psíquico', trickroom: 'Espacio raro', gravity: 'Gravedad'};
 
+/** Cuenta finales de turno, incluso si hay un cambio obligado antes de la siguiente petición de movimientos. */
+function conditions(battle, clocks) {
+  const {field, p1, p2} = battle, out = [];
+  for (const kind of ['weather', 'terrain']) {
+    const id = field[kind], state = field[kind+'State'];
+    if (!id) continue;
+    const label = WEATHER[id] || id;
+    if (!state.duration) out.push(label);
+    else if (state.source?.side === p1) out.push(label+' '+state.duration);
+    else {
+      // La duración interna delata el objeto. Tras el quinto turno solo queda una posibilidad.
+      const {age, item} = clocks[kind] || {};
+      const rock = {raindance:'damprock', sunnyday:'heatrock', sandstorm:'smoothrock', snowscape:'icyrock', hail:'icyrock'};
+      const extender = kind === 'terrain' ? 'terrainextender' : rock[id];
+      const duration = item === undefined ? [5, 8] : [item === extender ? 8 : 5];
+      const left = duration.map(n => n - age).filter(n => n > 0);
+      out.push(label+' '+(left.join(' o ') || '?'));
+    }
+  }
+  for (const [id, state] of Object.entries(field.pseudoWeather)) {
+    if (WEATHER[id]) out.push(WEATHER[id]+' '+(state.duration ?? '?'));
+  }
+  for (const [side, who] of [[p1, 'tuyo'], [p2, 'rival']]) {
+    const wind = side.sideConditions.tailwind;
+    if (wind) out.push('Viento afín '+who+' '+wind.duration);
+  }
+  return out;
+}
+
+/** Posiciones posibles a igual prioridad. Ni desempata con el orden interno ni consulta la velocidad real del rival. */
+function speedOrder(game, mine, foes) {
+  const live = game.battle, copy = live.constructor.fromJSON(JSON.stringify(live.toJSON()));
+  for (const p of copy.p2.active) {
+    if (!p) continue;
+    conceal(copy, p, game.revealed);
+    // Liviano no se anuncia al perder el objeto. El simulador lo aplica incluso tras ocultar la habilidad.
+    if (p.ability !== 'unburden') delete p.volatiles.unburden;
+  }
+  const rows = [];
+  for (const side of [copy.p1, copy.p2]) {
+    side.active.forEach((p, i) => {
+      if (!p || p.fainted) return;
+      const own = side === copy.p1;
+      const [low, high = low] = own ? [p.getStat('spe')] : speedRange(copy, p, game.format);
+      rows.push({mon: (own ? mine : foes)[i], low, high});
+    });
+  }
+  const trick = !!copy.field.getPseudoWeather('trickroom');
+  for (const row of rows) {
+    const others = rows.filter(r => r !== row);
+    const first = 1 + others.filter(r => trick ? r.high < row.low : r.low > row.high).length;
+    const last = 1 + others.filter(r => trick ? r.low <= row.high : r.high >= row.low).length;
+    row.mon.speed = {low: row.low, high: row.high, first, last};
+  }
+}
+
 /** Mecánicas propias que cambian el tipo de un ataque al megaevolucionar. */
 const MEGA_NORMAL = {aerilate: 'Flying', pixilate: 'Fairy', refrigerate: 'Ice', galvanize: 'Electric', dragonize: 'Dragon'};
 const MEGA_WEATHER = {drought: 'Fire', drizzle: 'Water', sandstream: 'Rock', snowwarning: 'Ice'};
@@ -215,6 +273,7 @@ class Game {
     this.p2view = rivalView ? [] : null;
     // Lo que ve el jugador (su canal y sus peticiones), para el copiloto (13), y lo que el rival ha revelado (14).
     this.p1log = [];
+    this.clocks = {};
     this.revealed = {};
     this.copilot = null;
     // Como el servidor de Showdown (room-battle), cada petición recibe un rqid creciente; el simulador no lo pone.
@@ -241,6 +300,11 @@ class Game {
       this.p1log.push(...lines.filter(Boolean));
       for (const line of lines) {
         const [, op, actor, value] = line.split('|');
+        if (op === '-weather' && value !== '[upkeep]') this.startClock('weather');
+        if (op === '-fieldstart' && /Terrain$/.test(actor)) this.startClock('terrain');
+        if (op === 'upkeep') {
+          for (const clock of Object.values(this.clocks)) clock.age++;
+        }
         if (actor?.startsWith('p2') && ['move', '-item', '-enditem', '-ability'].includes(op)) {
           const name = actor.split(': ')[1], seen = this.revealed[name] ||= {moves: []};
           if (op === 'move' && !line.includes('[from]') && !seen.moves.includes(value)) seen.moves.push(value);
@@ -258,6 +322,13 @@ class Game {
     this.battle.setPlayer('p1', {name: 'Tú', team: teams[0]});
     this.battle.setPlayer('p2', {name: 'IA', team: teams[1]});
     this.battle.sendUpdates();
+  }
+
+  /** Solo importa el objeto conocido al activarse el efecto, aunque luego cambie de manos. */
+  startClock(kind) {
+    const b = this.battle, source = b.field[kind+'State'].source;
+    const item = source?.side === b.p2 ? this.revealed[(source.illusion || source).name]?.item : undefined;
+    this.clocks[kind] = {age:0, item:item === undefined ? undefined : b.dex.items.get(item).id};
   }
 
   /** Registro para la revisión: semilla, formato y comandos en el orden aplicado. No incluye los equipos. */
@@ -363,7 +434,16 @@ class Game {
   acts() {
     let damage=null;
     try { damage=estimates(this,this.options); } catch { damage=null; }
-    return this.options.map((list,i)=>list.map((o,j)=>({...act(o),...(damage?.[i][j] ? {dmg:damage[i][j]} : {})})));
+    const descriptions = new Map(), dex = this.battle.dex;
+    return this.options.map((list,i)=>list.map((o,j)=>{
+      const view = act(o);
+      if (o.kind === 'move') {
+        if (!descriptions.has(o.name)) descriptions.set(o.name, moveDescription(dex, dex.moves.get(o.name)));
+        view.description = descriptions.get(o.name);
+      }
+      if (damage?.[i][j]) view.dmg = damage[i][j];
+      return view;
+    }));
   }
 
   /** Transcripción de los dos últimos turnos jugados, con un límite por si se alargan. */
@@ -376,19 +456,22 @@ class Game {
   field() {
     const b=this.battle;
     const status=p=>p.fainted || p.status==='fnt' ? '' : p.status || '';
-    const own=p=>p && {name:p.name,species:p.species.name,hp:Math.ceil(100*p.hp/p.maxhp),status:status(p),tera:p.terastallized || ''};
+    const boosts=p=>Object.fromEntries(Object.entries(p.boosts).filter(([,n])=>n));
+    const own=p=>p && {name:p.name,species:p.species.name,hp:Math.ceil(100*p.hp/p.maxhp),status:status(p),tera:p.terastallized || '',
+      currentHp:p.hp,maxHp:p.maxhp,item:b.dex.items.get(p.item).name || '',boosts:boosts(p)};
     if (b.requestState==='teampreview') return {
-      mine:b.p1.pokemon.map(p=>({...own(p),item:b.dex.items.get(p.item).name || '',ability:b.dex.abilities.get(p.ability).name || '',moves:p.moveSlots.map(m=>m.move)})),
+      mine:b.p1.pokemon.map(p=>({...own(p),ability:b.dex.abilities.get(p.ability).name || '',moves:p.moveSlots.map(m=>m.move)})),
       foes:this.preview.map(name=>({name,species:name.replace(/-\*$/,''),hp:100,status:'',tera:''})),active:0,conditions:[]};
     const foe=p=>{
       if (!p) return null;
       const shown=p.illusion || p, [hp]=p.getHealth().shared.split(' ');
-      return {name:shown.name,species:shown.species.name,hp:hp==='0' ? 0 : Number.parseInt(hp,10),status:status(p),tera:p.terastallized || ''};
+      return {name:shown.name,species:shown.species.name,hp:hp==='0' ? 0 : Number.parseInt(hp,10),status:status(p),tera:p.terastallized || '',boosts:boosts(p)};
     };
-    const wind=(side,who)=>side.sideConditions.tailwind ? ['Viento afín '+who] : [];
-    return {mine:b.p1.pokemon.map(own),foes:b.p2.active.map(foe),active:b.p1.active.length,
-      conditions:[b.field.weather,b.field.terrain,...Object.keys(b.field.pseudoWeather)].flatMap(id=>WEATHER[id] || [])
-        .concat(wind(b.p1,'tuyo'),wind(b.p2,'rival'))};
+    const mine=b.p1.pokemon.map(own), foes=b.p2.active.map(foe);
+    if (!b.ended) {
+      try { speedOrder(this, mine, foes); } catch { /* Si no se puede estimar, el turno sigue disponible. */ }
+    }
+    return {mine,foes,active:b.p1.active.length,conditions:conditions(b,this.clocks)};
   }
 
   /** Comando del jugador para una selección (índices de la vista previa o de las opciones), o un error. */
