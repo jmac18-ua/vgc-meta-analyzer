@@ -58,3 +58,21 @@ def peak_mb() -> float:
         return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024), 1)
     except Exception:
         return 0.0
+
+
+def free_mb() -> float:
+    """Memoria física disponible en el equipo. 0 si no se puede medir."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + \
+                    [(k, ctypes.c_ulonglong) for k in ("total", "available", "page", "page_free", "virtual", "virtual_free", "extended")]
+            s = Status()
+            s.length = ctypes.sizeof(s)
+            return round(s.available / 2 ** 20, 1) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else 0.0
+        with open("/proc/meminfo", encoding="utf8") as f:
+            return next(round(int(line.split()[1]) / 1024, 1) for line in f if line.startswith("MemAvailable:"))
+    except (OSError, StopIteration):
+        return 0.0

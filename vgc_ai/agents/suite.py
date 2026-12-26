@@ -29,6 +29,7 @@ import numpy as np
 
 from .. import config
 from ..sim.battle import Battle, Bridge
+from ..sim.actions import TERA_HI, TERA_LO
 from ..sim.obs import encode
 from .base import Agent, RandomAgent
 from .heuristic import HeuristicAgent
@@ -220,6 +221,7 @@ def play(bridge: Bridge, agents: dict, p1_team: str, p2_team: str, seed: list[in
     bt = Battle(bridge, p1_team, p2_team, seed=seed)
     lat = {"p1": [], "p2": []}
     decisions = {"p1": 0, "p2": 0}
+    special = {"p1": [0, 0], "p2": [0, 0]}                       # turnos en que podía megaevolucionar o teracristalizar, y en que lo eligió
     for steps in range(max_steps):
         if bt.ended:
             break
@@ -230,9 +232,12 @@ def play(bridge: Bridge, agents: dict, p1_team: str, p2_team: str, seed: list[in
             acts[s] = agents[s].act(bt.tr[s], obs, masks)
             lat[s].append(time.perf_counter() - t0)
             decisions[s] += 1
+            if masks["kind"] == "move" and any(masks[k][TERA_LO:TERA_HI].any() for k in "ab"):
+                special[s][0] += 1
+                special[s][1] += any(TERA_LO <= x < TERA_HI for x in acts[s])
         bt.submit(acts)
     out = {"winner": bt.winner, "ended": bt.ended, "turns": bt.tr["p1"].turn, "lat": lat, "decisions": decisions,
-           "rejected": dict(bt.rejected), "illegal": dict(bt.illegal)}
+           "rejected": dict(bt.rejected), "illegal": dict(bt.illegal), "special": special}
     bt.close()
     return out
 
@@ -258,7 +263,8 @@ def matchup(bridge, a: AgentSpec, b: AgentSpec, teams, schedule: list[tuple[int,
                               "b_archetype": tb[0], "score": score, "ended": r["ended"], "turns": r["turns"],
                               "a_decisions": r["decisions"][a_side], "b_decisions": r["decisions"][b_side],
                               "a_rejected": r["rejected"][a_side], "b_rejected": r["rejected"][b_side],
-                              "a_illegal": r["illegal"][a_side], "b_illegal": r["illegal"][b_side]})
+                              "a_illegal": r["illegal"][a_side], "b_illegal": r["illegal"][b_side],
+                              "a_special": r["special"][a_side], "b_special": r["special"][b_side]})
             per_pair.append(pair_score)
     n = len(games)
     score = sum(g["score"] for g in games)
@@ -281,6 +287,9 @@ def matchup(bridge, a: AgentSpec, b: AgentSpec, teams, schedule: list[tuple[int,
             "rejected": {"a": rejected_a, "b": rejected_b, "a_per_100_decisions": round(100 * rejected_a / max(1, dec_a), 3),
                          "b_per_100_decisions": round(100 * rejected_b / max(1, dec_b), 3)},
             "illegal": {side: sum(g[f"{side}_illegal"] for g in games) for side in ("a", "b")},     # la petición ya las prohibía
+            "special": {side: {"turns": sum(g[f"{side}_special"][0] for g in games), "used": sum(g[f"{side}_special"][1] for g in games),
+                               "games": sum(g[f"{side}_special"][0] > 0 for g in games), "games_used": sum(g[f"{side}_special"][1] > 0 for g in games)}
+                        for side in ("a", "b")},
             "latency": {"a": lat_summary(lat_a), "b": lat_summary(lat_b)},
             "avg_turns": round(float(np.mean([g["turns"] for g in games])), 2), "seconds": round(time.perf_counter() - t0, 1),
             "games_detail": games}

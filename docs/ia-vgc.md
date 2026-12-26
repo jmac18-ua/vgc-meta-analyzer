@@ -185,6 +185,22 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 
 ## Registro de cambios
 
+### 26/12/2026 · Tarea 32f · Red base con la IA por reglas que megaevoluciona
+
+- **Motivo** — La red de 32d aprendió de una IA por reglas que nunca megaevolucionaba. Se repite su receta con la profesora corregida para saber si aprende la mega y si juega mejor.
+- **Diseño** — [mega_trial.py](../vgc_ai/train/mega_trial.py) lee la receta del informe de 32d: 10.000 partidas simuladas, observación v2, peso real de 0,15, mismos datos reales, validación y parada, y las semillas 1, 2 y 3. Los equipos y las semillas de las partidas simuladas también son los mismos. Solo cambia la profesora.
+- **Regla, escrita antes de generar las partidas:**
+  - **Elección:** la semilla con mejor validación, media de la NLL simulada y la real. No se miran sus victorias.
+  - **Confirmación:** 480 parejas del sorteo 20270102, con las semillas 7 y 19. Son 3.840 partidas por cruce. Se excluyen las parejas que eligieron la receta de 32d y las que elegirán la versión en 37.
+  - **Cuatro condiciones frente a una red anterior:** la mejora contra la IA por reglas corregida tiene límite inferior mayor que 0, le gana al menos el 50 % con límite inferior del 45 %, la NLL real no pasa de 1,642 y no hay ninguna jugada que la petición prohibiera.
+  - **Adoptable en la aplicación:** cumple las cuatro frente a la red actual. Sustituirla sigue necesitando permiso del jugador.
+  - **Punto de partida de 37:** cumple las cuatro frente a la red de 32d. Si no las cumple, no se demuestra que sea mejor y decide el jugador.
+  - **Mega aprendida, no decide:** contra la IA por reglas, megaevoluciona en al menos la mitad de los turnos en que puede.
+  - **No deciden:** MCTS, la media de las tres semillas de cada profesora, las megas en posiciones reales y el intervalo que remuestrea equipos.
+- **Medida de las megas** — [suite.py](../vgc_ai/agents/suite.py) cuenta en cada cruce los turnos en que la petición ofrece la mega y en cuántos se elige, y lo mismo por partidas. En Reg. G cuenta el teracristal.
+- **Memoria** — Cada fase comprueba la memoria libre, no empieza si falta y apunta el mínimo. La generación ya no reúne las partidas en memoria al terminar.
+- **Límites conocidos antes de empezar** — La red de 32d ya jugó todas las parejas posibles de estos 100 equipos, aunque ninguna de las de confirmación decidió su receta. Astra no ha revisado esta regla.
+
 ### 25/12/2026 · Tarea 37 · Preparar el autojuego en M-C
 
 - **Motivo** — La imitación no puede superar a quien imita. En Reg. G, el autojuego llevó la red del 36 % a cerca del 60 % contra la IA por reglas. En M-C no se había probado.

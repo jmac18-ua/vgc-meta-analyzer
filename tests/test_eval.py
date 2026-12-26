@@ -38,6 +38,9 @@ def test_each_pair_is_played_from_both_sides_with_both_teams(bridge, teams):
         mine = [x for x in g if x["pair"] == k]
         assert sorted((x["a_side"], x["a_archetype"]) for x in mine) == sorted(
             [(s, teams[i][0]) for i in ((0, 1) if k == 0 else (2, 3)) for s in ("p1", "p2")])
+    # La IA por reglas usa el teracristal o la mega como mucho una vez por partida, y solo cuando la petición lo ofrece.
+    mine = r["special"]["a"]
+    assert mine["games"] == 8 and 0 < mine["used"] == mine["games_used"] <= mine["turns"]
     assert r["unfinished"] == 0
     assert r["rejected"]["a"] == 0 and r["latency"]["a"]["n"] > 0
     assert r["wins"] + r["draws"] + r["losses"] == 8

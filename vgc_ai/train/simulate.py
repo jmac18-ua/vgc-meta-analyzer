@@ -111,8 +111,9 @@ def shards(pool: list[str], games: int, seed: int, eps: float, teacher: str, ite
 
 
 def simulated(pool: list[str], games: int, seed: int, eps: float, teacher: str = "heuristic", iterations: int = 200,
-              cache: Path | None = None, part: tuple[int, int] = (0, 1), compact: bool = False) -> dict:
-    """Filas de `games` partidas. Sin `cache`, una sola tanda como hasta ahora. `compact` deja la observación en 16 bits."""
+              cache: Path | None = None, part: tuple[int, int] = (0, 1), compact: bool = False, load: bool = True) -> dict:
+    """Filas de `games` partidas. Sin `cache`, una sola tanda como hasta ahora. `compact` deja la observación en 16 bits.
+    Sin `load` solo se guardan los bloques que falten."""
     if cache is None:
         return from_sim(collect(pool, games, seed, eps, teacher, iterations))
     cache.mkdir(parents=True, exist_ok=True)
@@ -130,6 +131,8 @@ def simulated(pool: list[str], games: int, seed: int, eps: float, teacher: str =
             os.replace(tmp, file)
             print(json.dumps({"bloque": i, "partidas": n, "filas": len(rows["obs"]), "segundos": round(time.perf_counter() - t0, 1), "pico_mb": peak_mb()}), flush=True)
         files.append(file)
+    if not load:
+        return {}
     # Se reserva el total y se copia bloque a bloque: unirlos al final necesitaría el doble de memoria.
     sizes = []
     for file in files:
@@ -155,13 +158,14 @@ def main():
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--eps", type=float, default=.15)
     ap.add_argument("--part", default="0/1", help="bloques que hace este proceso, por ejemplo 0/2 y 1/2")
+    ap.add_argument("--no-load", action="store_true", help="solo guardar los bloques, sin reunirlos en memoria al final")
     a = ap.parse_args()
     k, n = map(int, a.part.split("/"))
     config.require_sim(config.DEFAULT_FORMAT)
     if (config.ROOT / "data" / ".import").exists():
         raise SystemExit("El importador está en marcha. Espera a que termine.")
-    d = simulated(team_pools(config.DEFAULT_FORMAT)["train"], a.games, a.seed, a.eps, a.teacher, a.iterations, CACHE, (k, n), compact=True)
-    print(json.dumps({"filas": len(d["obs"])}))
+    d = simulated(team_pools(config.DEFAULT_FORMAT)["train"], a.games, a.seed, a.eps, a.teacher, a.iterations, CACHE, (k, n), compact=True, load=not a.no_load)
+    print(json.dumps({"filas": len(d["obs"])} if d else {"parte": a.part, "terminada": True}))
 
 
 if __name__ == "__main__":
