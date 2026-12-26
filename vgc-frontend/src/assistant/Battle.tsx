@@ -7,7 +7,8 @@ import Copilot,{type CopilotInfo} from './Copilot'
 // Tablero de la práctica. Solo dibuja lo que envía el simulador, que ya oculta lo que el jugador no ve.
 export type RivalInfo={agent:string,label:string,runtime?:string,decisions?:number,model_p50_ms?:number|null,model_p95_ms?:number|null,
   rss_mb?:number|null,start_ms?:number,fallback?:number,rejected?:number,errors?:number,lastError?:string}
-type Mon={name:string,species:string,hp:number,status:string,tera:string,item?:string,ability?:string,moves?:string[]}
+type Mon={name:string,species:string,hp:number,status:string,tera:string,item?:string,ability?:string,moves?:string[],
+  currentHp?:number,maxHp?:number,boosts?:Record<string,number>,speed?:{low:number,high:number,first:number,last:number}}
 type FoeMon=Mon&{state:'active'|'bench'|'fainted'|'unseen'|'out'}
 export type Game={session:string,turn:number,step:number,preview:boolean,ended:boolean,winner:string,rival?:RivalInfo,
   mine:string[],foes:string[],foeTeam?:FoeMon[],options:string[][],acts:Act[][],field:{mine:Mon[],foes:(Mon|null)[],active:number,conditions:string[]},
@@ -15,11 +16,26 @@ export type Game={session:string,turn:number,step:number,preview:boolean,ended:b
 const STATUS:Record<string,string>={brn:'Quemado',par:'Paralizado',slp:'Dormido',frz:'Congelado',psn:'Envenenado',tox:'Muy envenenado'}
 const ms=(n?:number|null)=>n==null?'—':n<10?n.toFixed(1).replace('.',',')+' ms':Math.round(n)+' ms'
 
+const STATS:Record<string,string>={atk:'Atq',def:'Def',spa:'AtE',spd:'DeE',spe:'Vel',accuracy:'Pre',evasion:'Eva'}
+const health=(m:Mon)=>m.currentHp==null?m.hp+' %':m.currentHp+'/'+m.maxHp+' PS'
+const item=(m:Mon)=>m.item===undefined?'':m.item||'Sin objeto'
+const range=(low:number,high:number)=>low===high?String(low):low+'–'+high
+const orderHelp='Puesto estimado a igual prioridad, con las estadísticas y efectos visibles. Los empates, objetos y habilidades ocultos pueden cambiar el orden.'
+
 function Plate({mon,side}:{mon:Mon|null,side:string}){
   if(!mon) return null
-  return <div className={'vgc-mon '+side+(mon.hp?'':' out')}><div className="vgc-plate"><div><strong>{mon.name}</strong><span>{mon.hp} %</span></div>
+  const {speed}=mon
+  const changes=Object.entries(mon.boosts||{})
+  return <div className={'vgc-mon '+side+(mon.hp?'':' out')}><div className="vgc-plate"><div><strong>{mon.name}</strong><span>{health(mon)}</span></div>
     <div className="vgc-hp"><i className={mon.hp>50?'':mon.hp>20?'mid':'low'} style={{width:mon.hp+'%'}}/></div>
-    {(mon.status||mon.tera) && <small>{[STATUS[mon.status]||mon.status,mon.tera&&'Tera '+mon.tera].filter(Boolean).join(' · ')}</small>}</div>
+    <div className="vgc-stats">
+      {!!mon.hp && <span className="vgc-speed" title={orderHelp}>{speed
+        ? <>Orden ≈{range(speed.first,speed.last)} · Vel {range(speed.low,speed.high)}</>:'Orden ?'}</span>}
+      {item(mon) && <span>{item(mon)}</span>}
+      {(mon.status||mon.tera) && <small>{[STATUS[mon.status]||mon.status,mon.tera&&'Tera '+mon.tera].filter(Boolean).join(' · ')}</small>}
+    </div>
+    {changes.length>0 && <div className="vgc-boosts">{changes.map(([stat,n])=>
+      <span key={stat} className={n>0?'up':'down'}>{STATS[stat]||stat} {n>0?'+':''}{n}</span>)}</div>}</div>
     <div className="vgc-stand"><PokemonSprite name={mon.species}/></div></div>
 }
 function Arena({game}:{game:Game}){
@@ -30,7 +46,7 @@ function Arena({game}:{game:Game}){
       <rect width="900" height="460" fill="url(#vgc-sky)"/><path d="M0 170Q120 84 250 150T520 128T760 142T900 116V260H0Z" fill="#9ed4c8"/>
       <path d="M0 196Q170 130 330 184T640 172T900 176V270H0Z" fill="#6fb9a0"/><path d="M0 206Q450 172 900 206V460H0Z" fill="url(#vgc-grass)"/>
       <ellipse cx="450" cy="318" rx="420" ry="118" fill="none" stroke="#fff" strokeOpacity=".55" strokeWidth="5"/><path d="M30 318H870" stroke="#fff" strokeOpacity=".55" strokeWidth="5"/></svg>
-    {field.conditions.length>0 && <p className="vgc-conditions">{field.conditions.join(' · ')}</p>}
+    {field.conditions.length>0 && <p className="vgc-conditions">Turnos · {field.conditions.join(' · ')}</p>}
     <div className="vgc-side" role="group" aria-label="Rival en el campo">{field.foes.map((m,i)=><Plate key={i} mon={m} side="foe"/>)}</div>
     <div className="vgc-side" role="group" aria-label="Tus Pokémon en el campo">{field.mine.slice(0,field.active).map((m,i)=><Plate key={i} mon={m} side="own"/>)}</div></div>
 }
@@ -112,7 +128,8 @@ export default function Battle({game,label,picks,busy,copilot,onPicks,onSubmit,o
   // Quien puede entrar ya sale en «Cambiar a». Aquí solo quedan los demás: debilitados o sin cambio posible.
   const offered=new Set(game.acts[slot]?.filter(a=>a.kind==='switch').map(a=>a.name))
   const bench=field.mine.slice(field.active).filter(m=>game.ended || !offered.has(m.name))
-  const hp=Object.fromEntries(field.mine.map(m=>[m.name,m.hp+' %'+(m.status?' · '+(STATUS[m.status]||m.status):'')]))
+  const reserve=(m:Mon)=>[health(m),item(m),STATUS[m.status]||m.status].filter(Boolean).join(' · ')
+  const hp=Object.fromEntries(field.mine.map(m=>[m.name,reserve(m)]))
   // En un cambio obligado, el puesto que no elige nada no se enseña.
   const slots=game.acts.map((acts,i)=>({acts,i})).filter(({acts})=>!(acts.length===1 && acts[0].kind==='pass'))
   const recap=game.log.slice(lastTurn(game.log))
@@ -140,9 +157,11 @@ export default function Battle({game,label,picks,busy,copilot,onPicks,onSubmit,o
       <div className="vgc-panel vgc-story"><h3>Qué ha pasado</h3><Log lines={game.log} follow/></div>
       {game.copilot?.on && helper}
       {!!game.foeTeam?.length && <FoeTeam team={game.foeTeam}/>}
-      {bench.length>0 && <div className="vgc-panel"><h3>Tu reserva</h3><ul className="vgc-bench">{bench.map((m,i)=><li key={i} className={m.hp?'':'out'}><PokemonSprite name={m.species}/><span><strong>{m.name}</strong>{m.hp?m.hp+' %':'Debilitado'}{m.status?' · '+(STATUS[m.status]||m.status):''}</span></li>)}</ul></div>}
+      {bench.length>0 && <div className="vgc-panel"><h3>Tu reserva</h3><ul className="vgc-bench">{bench.map((m,i)=><li key={i} className={m.hp?'':'out'}><PokemonSprite name={m.species}/><span><strong>{m.name}</strong>{m.hp?reserve(m):'Debilitado'}</span></li>)}</ul></div>}
       {!game.copilot?.on && helper}
       {!game.ended && <details className="vgc-hint vgc-help"><summary>Ayuda y atajos</summary>
+        <p>{orderHelp} Con Espacio Raro actúa primero el más lento. Dos duraciones indican que el rival podría llevar un objeto que alarga el efecto.</p>
+        <p>AtE y DeE son Ataque y Defensa Especial. Pre y Eva son Precisión y Evasión.</p>
         <DamageNote/>
         <details className="vgc-hint"><summary>Atajos de teclado</summary>1 a 4 ataque, 5 y 6 cambio, T objetivo, M megaevolución o Tera, flechas izquierda y derecha para pasar de un Pokémon a otro e Intro para confirmar.
           <label className="vgc-check"><input type="checkbox" checked={keys} onChange={e=>{setKeys(e.target.checked);localStorage.setItem('vgc-keys',e.target.checked?'on':'off')}}/>Usar atajos</label></details>

@@ -186,6 +186,17 @@ function judge(hit, p, move, hp) {
   return ko && holds(p, move) ? {...hit, ko: '', holds: true} : {...hit, ko};
 }
 
+/** Extremos con los efectos del campo. Usar solo sobre una copia con los datos ocultos ya retirados. */
+function speedRange(battle, foe, format) {
+  const before = foe.storedStats.spe;
+  try {
+    return reach(battle, foe, format).speed.map(spe => {
+      foe.storedStats.spe = spe;
+      return foe.getStat('spe');
+    });
+  } finally { foe.storedStats.spe = before; }
+}
+
 /** Quién actúa antes a igual prioridad. `unsure`: depende del reparto del rival. */
 function speeds({battle, format}) {
   const trick = Boolean(battle.field.getPseudoWeather('trickroom')), out = [];
@@ -194,13 +205,7 @@ function speeds({battle, format}) {
     const mine = mon.getStat('spe');
     for (const foe of battle.p2.active) {
       if (!foe || foe.fainted) continue;
-      const [low, high] = reach(battle, foe, format).speed.map(spe => {
-        const before = foe.storedStats.spe;
-        foe.storedStats.spe = spe;
-        const value = foe.getStat('spe');
-        foe.storedStats.spe = before;
-        return value;
-      });
+      const [low, high] = speedRange(battle, foe, format);
       const first = mine > high ? !trick : mine < low ? trick : null;
       out.push({mon: mon.name, foe: foe.name, mine, range: [low, high], first: first === null ? 'unsure' : first ? 'me' : 'foe'});
     }
@@ -253,4 +258,4 @@ function briefing({format, state, request, sheet, choices, usual = () => null}) 
     threats: moving ? battle.p1.active.flatMap((mon, slot) => !mon || mon.fainted ? [] : [{pokemon: mon.name, hp: Math.ceil(100 * mon.hp / mon.maxhp), from: danger(mon, slot)}]) : []};
 }
 
-module.exports = {briefing, board, parse};
+module.exports = {briefing, board, parse, speedRange};

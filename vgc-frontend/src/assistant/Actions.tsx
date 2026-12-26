@@ -3,7 +3,7 @@ import PokemonSprite from '../PokemonSprite'
 
 // Selector de una acción con botones. Lo comparten el combate y la corrección de jugadas.
 // La única fuente de verdad es el índice dentro de `acts`, el mismo que valida el simulador.
-export type Act={kind:'move'|'switch'|'pass',name:string,type?:string,status?:boolean,target?:number,to?:string,mod?:''|'mega'|'tera',tera?:string,eff?:number,
+export type Act={kind:'move'|'switch'|'pass',name:string,type?:string,status?:boolean,target?:number,to?:string,mod?:''|'mega'|'tera',tera?:string,eff?:number,description?:string,
   dmg?:{to:string,slot:number,min:number,max:number,hp:number,blocked?:boolean}[]}
 
 const TYPES:Record<string,[string,string]>={Normal:['Normal','#5f676b'],Fire:['Fuego','#b8431f'],Water:['Agua','#2b6ea8'],Electric:['Eléctrico','#8a6100'],Grass:['Planta','#2f7d35'],
@@ -27,9 +27,11 @@ const Key=({k}:{k?:string})=>k?<kbd aria-hidden="true">{k}</kbd>:null
 export default function Actions({acts,value,other,done,yours,hp={},keys,disabled,onPick}:{acts:Act[],value:number,other?:Act,done?:number,yours?:boolean,
   hp?:Record<string,string>,keys?:boolean,disabled?:boolean,onPick:(index:number)=>void}){
   const [aim,setAim]=useState<number>()
+  const [preview,setPreview]=useState<string>()
   const cur=acts[value]
   const attacks=acts.filter(a=>a.kind==='move')
   const names=[...new Set(attacks.map(a=>a.name))]
+  const detail=attacks.find(a=>a.name===preview)||(cur?.kind==='move'?cur:attacks[0])
   const targets=[...new Map(attacks.filter(a=>a.target).map(a=>[a.target!,a.to!])).entries()].sort((a,b)=>b[0]>0 && a[0]>0?a[0]-b[0]:b[0]-a[0])
   const goal=cur?.target || aim || targets[0]?.[0] || 0
   // Conserva objetivo y mecánica al cambiar de movimiento, siempre que existan para ese movimiento.
@@ -57,11 +59,14 @@ export default function Actions({acts,value,other,done,yours,hp={},keys,disabled
     {names.length>0 && <div className="vgc-moves" role="group" aria-label="Movimientos">{names.map((name,i)=>{
       const a=find(name,goal,cur?.mod)
       const note=a.status?'Estado':a.target?(a.target!==goal?'Solo a '+(yours && a.target>0?'tu ':'')+a.to:(blocked(a)?'Sin efecto':effect(a.eff))):'No eliges objetivo'
-      return <button key={name} data-key={keys?i+1:undefined} disabled={disabled} aria-pressed={cur?.kind==='move' && cur.name===name} style={{background:TYPES[a.type||'']?.[1]||'#4c6167'}} onClick={()=>pick(a)}>
+      return <button key={name} data-key={keys?i+1:undefined} disabled={disabled} aria-pressed={cur?.kind==='move' && cur.name===name} style={{background:TYPES[a.type||'']?.[1]||'#4c6167'}}
+        aria-description={a.description} onMouseEnter={()=>setPreview(name)} onMouseLeave={()=>setPreview(undefined)}
+        onFocus={()=>setPreview(name)} onBlur={()=>setPreview(undefined)} onClick={()=>{setPreview(undefined);pick(a)}}>
         {keys && <Key k={String(i+1)}/>}<strong>{name}</strong><span>{typeName(a.type)} · {note}</span>{damage(a) && <span className="vgc-dmg">{damage(a)}</span>}{was?.kind==='move' && was.name===name?tag:null}</button>})}</div>}
-    {!keys && attacks.some(a=>a.dmg) && <DamageNote/>}
+    {detail?.description && <div className="vgc-move-detail"><strong>{detail.name} · </strong>{detail.description}</div>}
+    {keys===undefined && attacks.some(a=>a.dmg) && <DamageNote/>}
     {switches.length>0 && <div className="vgc-switches" role="group" aria-label="Cambiar Pokémon"><span>Cambiar a</span>{switches.map((a,i)=>
-      <button key={a.name} data-key={keys?i+5:undefined} disabled={disabled || clash(a,other)} aria-pressed={cur===a} onClick={()=>pick(a)}><PokemonSprite name={a.name}/>{a.name}{hp[a.name]===undefined?'':' · '+hp[a.name]}{was===a?tag:null}{keys && <Key k={String(i+5)}/>}</button>)}</div>}
+      <button key={a.name} data-key={keys?i+5:undefined} disabled={disabled || clash(a,other)} aria-pressed={cur===a} onClick={()=>pick(a)}><PokemonSprite name={a.name}/><span>{a.name}{hp[a.name]!==undefined && <small>{hp[a.name]}</small>}</span>{was===a?tag:null}{keys && <Key k={String(i+5)}/>}</button>)}</div>}
     {acts.length===1 && acts[0].kind==='pass' && <p className="vgc-hint">No tiene que hacer nada ahora.</p>}
   </div>
 }
