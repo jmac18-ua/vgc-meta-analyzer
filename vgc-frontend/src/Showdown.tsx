@@ -183,7 +183,23 @@ export default function Showdown({dev=false}:{dev?:boolean}) {
       {app && <Assistant api={api} inspect={setSelected} section={tab as 'play'|'teach'|'teams'} lesson={lesson} go={go}/>}
       {tab==='live' && <div className="vgc-app sd-work"><LivePanel api={api} mini={mini}/></div>}
       <div hidden={!meta}>
-      <div className="vgc-title vgc-page"><div><h1>Qué se está jugando</h1><p>Partidas públicas de Showdown guardadas en tu equipo.</p></div></div>
+      <div className="vgc-title vgc-page">
+        <div><h1>Qué se está jugando</h1><p>Partidas públicas de Showdown guardadas en tu equipo.</p></div>
+        {!loading && !error && data?.battles ? <span className="vgc-badge">Última captura · {new Date(data.latest).toLocaleString('es-ES')}</span> : null}
+      </div>
+      {loading ? <p role="status" className="sd-message">Consultando historial…</p> :
+      error ? <p role="alert" className="sd-message">{error}</p> :
+      data && (data.battles ? <>
+        <div className="sd-caption"><h2>{title(data.format)} · {query.get('mode')==='bo1'?'BO1':query.get('mode')==='bo3'?'BO3':'BO1 y BO3'}</h2>
+          <span>Última captura del filtro · {new Date(data.latest).toLocaleString('es-ES')}</span></div>
+        <div className="sd-metrics">
+          {[['Partidas',data.battles],['Equipos en vista previa',data.battles*2],['Equipos observados en campo',data.observedTeams],['Salidas completas',data.leadTeams]].map(([label,n])=>
+            <div className="sd-card" key={label}><span>{label}</span><strong>{n}</strong></div>)}
+        </div>
+        {data.battles<30 && <p className="sd-note">Muestra pequeña · Compara los recuentos antes de interpretar los porcentajes.</p>}
+        <Rankings key={composition.id} team={composition.team} data={data} inspect={setSelected}/>
+        <p className="sd-summary">IC 95 % · Intervalo de Wilson para la proporción de victorias. Es orientativo, ya que las apariciones pueden estar relacionadas.</p>
+      </> : <p role="status" className="sd-message">{data.formats.length?'No hay partidas con estos filtros.':'Historial vacío. Ejecuta npm run capture:auto y pulsa Actualizar cuando termine una partida.'}</p>)}
       <form className="sd-card sd-filters" onSubmit={e=>{
         e.preventDefault()
         const params = new URLSearchParams()
@@ -199,23 +215,11 @@ export default function Showdown({dev=false}:{dev?:boolean}) {
         <label>Hasta · UTC<input name="to" type="date"/></label>
         <button className="sd-button" disabled={loading}>Actualizar</button>
       </form>
-      {loading ? <p role="status" className="sd-message">Consultando historial…</p> :
-      error ? <p role="alert" className="sd-message">{error}</p> :
-      data && <>
+      {!loading && !error && data && <>
         <p className="sd-summary">{title(data.format)||'Sin reglamento'} · {query.get('mode')==='bo1'?'BO1':query.get('mode')==='bo3'?'BO3':'BO1 y BO3'} · {filters} · Elo medio por sala {data.meanElo===null?'desconocido':Math.round(data.meanElo)} ({data.rated} de {data.battles} salas con Elo)</p>
         <Analysis key={data.format} data={data} label={title(data.format)+' · '+(query.get('mode')||'all')+' · '+filters}/>
-        {data.battles ? <>
-        <div className="sd-caption"><h2>{title(data.format)} · {query.get('mode')==='bo1'?'BO1':query.get('mode')==='bo3'?'BO3':'BO1 y BO3'}</h2>
-          <span>Última captura del filtro · {new Date(data.latest).toLocaleString('es-ES')}</span></div>
-        <div className="sd-metrics">
-          {[['Partidas',data.battles],['Equipos en vista previa',data.battles*2],['Equipos observados en campo',data.observedTeams],['Salidas completas',data.leadTeams]].map(([label,n])=>
-            <div className="sd-card" key={label}><span>{label}</span><strong>{n}</strong></div>)}
-        </div>
-        {data.battles<30 && <p className="sd-note">Muestra pequeña · Compara los recuentos antes de interpretar los porcentajes.</p>}
-        <Rankings key={composition.id} team={composition.team} data={data} inspect={setSelected}/>
-        <p className="sd-summary">IC 95 % · Intervalo de Wilson para la proporción de victorias. Es orientativo, ya que las apariciones pueden estar relacionadas.</p>
-        <footer>V / D / E indica victorias, derrotas y empates. Las victorias se dividen entre todas las apariciones, incluidos los empates. Cada sala BO3 cuenta como una partida. El filtro usa la media de los Elo disponibles ({data.rated} de {data.battles} partidas con Elo) y la fecha de captura UTC. Imágenes de <a href="https://play.pokemonshowdown.com/sprites/gen5/">Pokémon Showdown</a> y <a href="https://www.smogon.com/forums/threads/smogon-sprite-project.3647722/">Smogon Sprite Project</a>.</footer>
-      </> : <p role="status" className="sd-message">{data.formats.length?'No hay partidas con estos filtros.':'Historial vacío. Ejecuta npm run capture:auto y pulsa Actualizar cuando termine una partida.'}</p>}</>}
+        {!!data.battles && <footer>V / D / E indica victorias, derrotas y empates. Las victorias se dividen entre todas las apariciones, incluidos los empates. Cada sala BO3 cuenta como una partida. El filtro usa la media de los Elo disponibles ({data.rated} de {data.battles} partidas con Elo) y la fecha de captura UTC. Imágenes de <a href="https://play.pokemonshowdown.com/sprites/gen5/">Pokémon Showdown</a> y <a href="https://www.smogon.com/forums/threads/smogon-sprite-project.3647722/">Smogon Sprite Project</a>.</footer>}
+      </>}
       </div>
       {dev && <a href="/">Volver al panel clásico</a>}
     </div>
