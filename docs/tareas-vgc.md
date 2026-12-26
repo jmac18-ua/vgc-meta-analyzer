@@ -22,7 +22,7 @@ Orden revisado el 25/12/2026. El detalle y el criterio de cierre de cada tarea e
 | 3 | **15** Probar el copiloto en Showdown | Astra y jugador | Una partida privada permitida | Copiloto validado con el cliente oficial |
 | 4 | **37** Autojuego en M-C | Opus | Preparado. Decisión 1 y revisión de la regla por Astra | Intento de superar a la IA por reglas |
 | 5 | **38** Prueba final independiente | Opus | Red elegida en la decisión 1 o en 37 | Medida con partidas reales que ninguna red ha visto |
-| 6 | **44**, **45** y **47** Resto de mejoras de uso. **46** Series | Hydrogen. Astra la 46 | Nada. La 46, de 44 | [Análisis de interfaz](analisis-interfaz.md) |
+| 6 | **47** Metajuego y **45** correcciones. **46** Series | Hydrogen. Astra la 46 | Nada | [Análisis de interfaz](analisis-interfaz.md) |
 
 **En paralelo**
 
@@ -104,7 +104,7 @@ Las tareas 42 a 47 salen del [análisis de interfaz](analisis-interfaz.md) del 2
 
 - [x] **42. Combate en una sola pantalla**. 25/12. Campo y acciones a la izquierda, transcripción y equipo de la IA a la derecha. La transcripción se abre al principio de lo que acaba de pasar. Atajos de teclado, que se pueden desactivar, y sin el puesto vacío en los cambios obligados. Cuatro partidas completas y otras parciales en Reg. G, M-C y M-D, jugadas con el teclado: a 1280×900 el botón de confirmar queda como mucho a 867 px, y a 1280×720, a 718. En móvil (390×844) caben el campo y los ataques, con el botón de confirmar siempre visible, aunque los cambios pueden quedar debajo. Con el copiloto activado, el lateral se desplaza por dentro. **Límites.** No se ha probado en un teléfono real ni con lector de pantalla. La prueba automática de navegador está adaptada, pero no ejecutada en Windows.
 - [ ] **43. Información del campo**. Turnos restantes de clima, campo, Viento Afín y Espacio Raro, subidas y bajadas, orden de velocidad, PS y objeto propios, y descripción de cada movimiento. Lo que el jugador no pueda saber se marca como desconocido.
-- [ ] **44. Elegir equipo**. Buscador por nombre o Pokémon con los seis iconos, último equipo recordado y equipos propios arriba. Explicar qué rival es más fuerte.
+- [x] **44. Elegir equipo**. 25/12. Hecha por Hydrogen y revisada en 1280×900 y 390 px, sin desplazamiento horizontal: búsqueda, inicio de partida y equipo recordado tras recargar. **Límites:** con un equipo elegido, el botón de jugar puede quedar por debajo de la ventana. Falta probarlo en un teléfono real. Planteamiento original: Buscador por nombre o Pokémon con los seis iconos, último equipo recordado y equipos propios arriba. Explicar qué rival es más fuerte.
 - [ ] **45. Correcciones más rápidas**. Resaltar los turnos con KO o cambios bruscos y abrir en el primero, con los equipos y el daño desplegados.
 - [ ] **46. Series y resultados**. BO3, hoja abierta opcional, marcador y últimas partidas por reglamento y rival.
 - [ ] **47. Metajuego directo**. Datos antes que filtros y paneles, con la fecha de la última captura visible.

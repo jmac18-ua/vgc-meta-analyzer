@@ -4,9 +4,9 @@ Reparto del 25 de diciembre de 2026 para trabajar con tres modelos a la vez. El 
 
 | Modelo | Tipo de trabajo | Ahora | Después |
 |---|---|---|---|
-| Opus 5.6 Alto | IA, entrenamiento, evaluación e integración | **37** preparar el autojuego en M-C | **37** entrenar, **38**, red propia de M-D (**02c**) y **34a** |
+| Opus 5.6 Alto | IA, entrenamiento, evaluación e integración | **32f** red base con la IA corregida, con permiso del jugador. La **37** está preparada | **37** entrenar, **38**, red propia de M-D (**02c**) y **34a** |
 | 6.3 Astra Alto | Motor de combate, API y copiloto | **43** información del campo | **13** y **15** con el jugador, y **46** series y resultados |
-| Gemini Hydrogen Medio | Pantallas concretas y pruebas | **44** elegir equipo | **47** metajuego, **45** correcciones, **40** pruebas y **25b** en enero |
+| Gemini Hydrogen Medio | Pantallas concretas y pruebas | **47** metajuego. La **44** está unida | **45** correcciones, **40** pruebas y **25b** en enero |
 
 **Por qué así.** Un error en la IA no se ve: una evaluación mal planteada da por buena una red peor. Ese trabajo va al modelo que ya conoce los ensayos anteriores. El motor y el copiloto cruzan varias capas y necesitan razonamiento alto, pero el simulador comprueba el resultado. Las pantallas tienen un cierre claro, tocan pocos archivos y se revisan a simple vista, así que encajan con un esfuerzo medio.
 
