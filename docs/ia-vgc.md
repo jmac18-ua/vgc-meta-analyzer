@@ -81,7 +81,7 @@ De las diez salas de prueba, solo cuatro series aportaron etiquetas. El 100 % de
 
 ### Qué aprende cada método
 
-- El [heurístico](../vgc_ai/agents/heuristic.py) usa reglas y cálculos explícitos. Ofrece una referencia barata y genera ejemplos reproducibles. Desde el 24/12 su cálculo de daño incluye campos y pantallas, y desde el 25/12 megaevoluciona en Champions. Antes no lo hacía nunca, así que las redes de M-C aprendieron de partidas simuladas sin megas. El rival «IA por reglas» de la pantalla Jugar es otro programa más sencillo, escrito en [practice.cjs](../sim/practice.cjs), y no se usa para entrenar ni evaluar.
+- El [heurístico](../vgc_ai/agents/heuristic.py) usa reglas y cálculos explícitos. Ofrece una referencia barata y genera ejemplos reproducibles. Desde el 24/12 su cálculo de daño incluye campos y pantallas, y desde el 25/12 megaevoluciona en Champions. Antes no lo hacía nunca, así que las redes de M-C anteriores a 32f aprendieron de partidas simuladas sin megas. El rival «IA por reglas» de la pantalla Jugar es otro programa más sencillo, escrito en [practice.cjs](../sim/practice.cjs), y no se usa para entrenar ni evaluar.
 - La [búsqueda MCTS](../vgc_ai/agents/mcts.py) explora continuaciones con un modelo simplificado del combate y distintas hipótesis sobre el rival. Su coste y sus aproximaciones deben medirse. Puede actuar como rival o generar decisiones para enseñar a una red.
 - La **imitación** entrena la política para asignar probabilidad a las acciones conocidas. El [piloto](../vgc_ai/train/pilot.py) combina esa pérdida con el error cuadrático del valor estimado frente al resultado. Una decisión puede aportar información de valor aunque falte la primera acción necesaria para supervisar la segunda.
 - Las **correcciones del jugador** son imitación con otra fuente. Tras una práctica, el jugador indica qué debió hacer la red en una decisión concreta. [teach.py](../vgc_ai/data/teach.py) reconstruye lo que la red había visto hasta ese instante y usa la jugada corregida como etiqueta. Las jugadas propias del jugador pueden añadirse como ejemplos con menos peso.
@@ -114,7 +114,7 @@ Con el mismo protocolo, la primera red ganó 11/160 contra el heurístico. La me
 
 **Cuidado con el sorteo (23/12).** La misma red ganó el 25,6 % al heurístico con las 20 parejas de equipos del 18/12 y el 10,6 % con otras 20. Al repetir las primeras se obtuvieron de nuevo 41 victorias de 160, así que la red y el código no cambiaron. Las cifras de la tabla solo permiten comparar redes con las mismas parejas y no miden su fuerza general. Los próximos ensayos usan 60.
 
-**Referencia vigente (25/12).** La IA por reglas ya megaevoluciona. En 480 partidas de M-C le gana el 14,2 % la red de la aplicación, `mc2-r35-20261218`, y el 36,5 % (IC 95 % 31,2–41,9) la candidata de 32d. **Todas las cifras de M-C y M-D anteriores contra la IA por reglas usan la versión que no megaevolucionaba**, que se conserva como `heuristic-v2`. No se pueden comparar con las nuevas.
+**Referencia vigente (26/12).** La IA por reglas ya megaevoluciona. En 3.840 partidas de M-C le gana el 14,5 % (IC 95 % 13,0–16,2) la red de la aplicación, `mc2-r35-20261218`, el 35,2 % (33,3–37,2) la de 32d y el 41,0 % (39,1–43,0) la de 32f, `pilot-mc5f-20261226-2`. La de 32f cumple la regla de adopción y espera la decisión del jugador. **Todas las cifras de M-C y M-D anteriores contra la IA por reglas usan la versión que no megaevolucionaba**, que se conserva como `heuristic-v2`. No se pueden comparar con las nuevas.
 
 **Referencia anterior (24/12).** Con la IA por reglas que tiene en cuenta campos y pantallas, la red `mc2-r35-20261218` gana el 14,6 % (IC 95 % 10,0–19,4) en 60 parejas. Contra MCTS se mantiene el 14,6 %. Véase la tarea 41 en el registro. Los ensayos 32c, 32d y 32e no la han sustituido. En 32e, con 4.652 parejas, la candidata de 32d le gana el 74,8 % de las partidas y consigue el 42,5 % contra la IA por reglas, frente al 19,3 % de la actual. Incumplió la condición de jugadas ilegales por un fallo de la máscara, ya corregido. Usarla como excepción depende del jugador.
 
@@ -184,6 +184,46 @@ Cada cambio de IA debe actualizar en la misma entrega la sección afectada y añ
 - **Aprendizaje transferible** — Describir en qué otros problemas se aplicaría y bajo qué condiciones.
 
 ## Registro de cambios
+
+### 26/12/2026 · Tarea 32f · Red base con la IA por reglas que megaevoluciona
+
+- **Motivo** — La red de 32d aprendió de una IA por reglas que nunca megaevolucionaba. Se repite su receta con la profesora corregida para saber si aprende la mega y si juega mejor.
+- **Diseño** — [mega_trial.py](../vgc_ai/train/mega_trial.py) lee la receta del informe de 32d: 10.000 partidas simuladas, observación v2, peso real de 0,15, mismos datos reales, validación y parada, y las semillas 1, 2 y 3. Los equipos y las semillas de las partidas simuladas también son los mismos. Solo cambia la profesora.
+- **Regla, escrita antes de generar las partidas:**
+  - **Elección:** la semilla con mejor validación, media de la NLL simulada y la real. No se miran sus victorias.
+  - **Confirmación:** 480 parejas del sorteo 20270102, con las semillas 7 y 19. Son 3.840 partidas por cruce. Se excluyen las parejas que eligieron la receta de 32d y las que elegirán la versión en 37.
+  - **Cuatro condiciones frente a una red anterior:** la mejora contra la IA por reglas corregida tiene límite inferior mayor que 0, le gana al menos el 50 % con límite inferior del 45 %, la NLL real no pasa de 1,642 y no hay ninguna jugada que la petición prohibiera.
+  - **Adoptable en la aplicación:** cumple las cuatro frente a la red actual. Sustituirla sigue necesitando permiso del jugador.
+  - **Punto de partida de 37:** cumple las cuatro frente a la red de 32d. Si no las cumple, no se demuestra que sea mejor y decide el jugador.
+  - **Mega aprendida, no decide:** contra la IA por reglas, megaevoluciona en al menos la mitad de los turnos en que puede.
+  - **No deciden:** MCTS, la media de las tres semillas de cada profesora, las megas en posiciones reales y el intervalo que remuestrea equipos.
+- **Medida de las megas** — [suite.py](../vgc_ai/agents/suite.py) cuenta en cada cruce los turnos en que la petición ofrece la mega y en cuántos se elige, y lo mismo por partidas. En Reg. G cuenta el teracristal.
+- **Memoria** — Cada fase comprueba la memoria libre, no empieza si falta y apunta el mínimo. La generación ya no reúne las partidas en memoria al terminar.
+- **Límites conocidos antes de empezar** — La red de 32d ya jugó todas las parejas posibles de estos 100 equipos, aunque ninguna de las de confirmación decidió su receta. Astra no ha revisado esta regla.
+- **La regla se guardó en un commit antes de generar las partidas y no se ha cambiado.** Lo que sigue se añadió después.
+
+**Confirmación.** Red `pilot-mc5f-20261226-2`, 3.840 partidas por cruce en 480 parejas.
+
+| Contra la IA por reglas corregida | Victorias | IC 95 % por parejas | Megas por turno en que podía | Partidas con mega, si pudo |
+|---|---:|---:|---:|---:|
+| Red nueva | 41,0 % | 39,1–43,0 % | 2.127 de 2.131 (99,8 %) | 100 % |
+| Red de 32d | 35,2 % | 33,3–37,2 % | 116 de 5.980 (1,9 %) | 5,6 % |
+| Red de la aplicación | 14,5 % | 13,0–16,2 % | 722 de 4.254 (17,0 %) | 36,0 % |
+
+| Red nueva frente a | Mejora contra la IA por reglas | Al remuestrear equipos | Cruce directo |
+|---|---:|---:|---:|
+| Red de la aplicación | +26,5 puntos (24,0 a 28,8) | 22,5 a 30,8 | 77,3 % (75,4–79,4) |
+| Red de 32d | +5,8 puntos (3,1 a 8,4) | 1,2 a 10,4 | 55,6 % (53,6–57,6) |
+
+- **Decisión según la regla** — Cumple las cuatro condiciones frente a las dos redes. Es **adoptable en la aplicación** y **mejor punto de partida para 37** que la de 32d. La NLL real es 1,480, casi igual que la de 32d, y no hubo ninguna jugada ilegal. No se ha exportado ni adoptado: lo decide el jugador.
+- **Mega aprendida** — La red nueva megaevoluciona casi siempre en el primer turno en que puede, igual que su profesora. En 220 posiciones de partidas reales la elige en 195, la de 32d en 156 y los jugadores en 171. No espera cuando convendría, porque ningún ejemplo simulado se lo enseña.
+- **Corrección de una cifra anterior** — La red de 32d sí megaevoluciona alguna vez, en el 1,9 % de los turnos posibles. El «0 de 131» de la tarea 37 era una muestra pequeña.
+- **Efecto de la profesora, no decide** — Con las tres semillas de cada una, 720 partidas en 60 parejas, las redes nuevas ganan el 40,7 % y las anteriores el 36,4 %: +4,3 puntos, de −0,7 a 9,3. La red elegida es mejor que la de 32d, pero no queda demostrado que toda la mejora venga de la profesora. Tres semillas son pocas para separarla de la suerte del entrenamiento.
+- **MCTS, no decide** — En 240 partidas, la red nueva gana el 39,2 % (33,3–45,0) y la de 32d el 36,3 % (30,4–42,1).
+- **Coste** — Generar, 15 minutos con dos procesos. Entrenar, 28 minutos y 920 MB de pico. Evaluar 21.120 partidas, 28 minutos. La memoria libre bajó hasta 542 MB durante el primer entrenamiento. En los otros dos y en la evaluación no bajó de 2 GB. La fase de entrenamiento exige 1.050 MB libres para empezar.
+- **Pruebas** — Cinco nuevas en `test_mega_trial.py` y una comprobación en `test_eval.py`. En Windows pasan, junto con `test_train`, `test_teach`, `test_pilot_mixture`, `test_selfplay`, `test_sim` y `test_champions`. No se ejecutaron `test_serve.py`, `test_api` ni las de `test_dist.py` que necesitan `httpx` o `fakeredis`. La evaluación se ensayó antes con las redes de 32d, dos parejas y otros sorteos.
+- **Límites** — La red sigue por debajo de la IA por reglas. No se ha medido en M-D ni contra personas. Los 100 equipos reservados son los de siempre. De las 480 parejas, 24 coinciden con la confirmación prevista en 37. Como aquí no se eligió la red por sus victorias, no favorece a ninguna versión del autojuego.
+- **Aprendizaje transferible** — Corregir al profesor corrigió la conducta por completo, pero la fuerza subió solo unos puntos. Conviene medir las dos cosas por separado: que un modelo use una herramienta no dice cuánto gana con ella.
 
 ### 25/12/2026 · Tarea 37 · Preparar el autojuego en M-C
 
